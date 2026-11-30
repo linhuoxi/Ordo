@@ -239,15 +239,18 @@ namespace GlassDesk
         }
     }
 
-    /// <summary>One background thread for slow system calls, so the desktop never waits for them.</summary>
+    /// <summary>Bounded background work for slow system calls.</summary>
     internal sealed class Worker
     {
         readonly BlockingCollection<Action> jobs = new BlockingCollection<Action>(20);
-        public Worker(string name, bool sta = false)
+        public Worker(string name, bool sta = false, int threadCount = 1)
         {
-            var t = new Thread(delegate () { foreach (var j in jobs.GetConsumingEnumerable()) try { j(); } catch (Exception ex) { Program.Log(ex); } }) { IsBackground = true, Name = name };
-            if (sta) t.SetApartmentState(ApartmentState.STA);
-            t.Start();
+            for (int i = 0; i < threadCount; i++)
+            {
+                var t = new Thread(delegate () { foreach (var j in jobs.GetConsumingEnumerable()) try { j(); } catch (Exception ex) { Program.Log(ex); } }) { IsBackground = true, Name = name };
+                if (sta) t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+            }
         }
         public void Do(Action a) { TryDo(a); }
         public bool TryDo(Action a) { return jobs.TryAdd(a); }

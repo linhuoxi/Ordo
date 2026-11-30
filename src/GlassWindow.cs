@@ -115,6 +115,11 @@ namespace GlassDesk
         Point resizePoint;
         bool resizePending;
         ResizeEdges hoverGrip, zone;
+        const int PanelExtendedStyle = 0x80000 /* LAYERED */ | 0x80 /* TOOLWINDOW */ | 0x08000000 /* NOACTIVATE */;
+        NativeWindow displayLayer;
+        List<Rectangle> inputAreas, presentedInputAreas;
+        Rectangle presentedInputPanel;
+        float presentedInputRadius;
 
         protected GlassWindow(App app, string id)
         {
@@ -130,7 +135,7 @@ namespace GlassDesk
             get
             {
                 var cp = base.CreateParams;
-                cp.ExStyle |= 0x80000 /*LAYERED*/ | 0x80 /*TOOLWINDOW*/ | 0x08000000 /*NOACTIVATE*/;
+                cp.ExStyle |= PanelExtendedStyle;
                 return cp;
             }
         }
@@ -162,11 +167,46 @@ namespace GlassDesk
         {
             base.OnHandleCreated(e);
             ApplyStyle();
+            if (Native.IsWindows && PassThroughBackground)
+            {
+                // A full visual layer is transparent to input. The original HWND receives
+                // clicks and Explorer drops only within the shaped input region.
+                var layer = new NativeWindow();
+                layer.CreateHandle(new CreateParams
+                {
+                    Parent = Handle, Style = unchecked((int)0x80000000), // WS_POPUP, owned by the input HWND
+                    ExStyle = PanelExtendedStyle | 0x20 // WS_EX_TRANSPARENT
+                });
+                if (Native.SetLayeredWindowAttributes(Handle, 0, 1, 2 /* LWA_ALPHA */))
+                {
+                    displayLayer = layer;
+                    inputAreas = new List<Rectangle>();
+                    presentedInputAreas = new List<Rectangle>();
+                    presentedInputPanel = Rectangle.Empty;
+                }
+                else layer.DestroyHandle();
+            }
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            base.SetVisibleCore(value);
+            // WinForms can install its hidden taskbar owner while showing the panel.
+            if (value) ApplyStyle();
+            SyncDisplayLayer();
+        }
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            if (displayLayer != null)
+                Native.SetWindowPos(displayLayer.Handle, IntPtr.Zero, Left, Top, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
             frameReady = false;
+            if (displayLayer != null) { displayLayer.DestroyHandle(); displayLayer = null; }
             base.OnHandleDestroyed(e);
         }
 
@@ -386,7 +426,7 @@ namespace GlassDesk
                     }
                 }
                 PaintOverlay(g);
-                if ((hoverGrip != ResizeEdges.None || resizing) && !LayoutLocked) DrawGrip(g);
+                if (ShowResizeGrip && (hoverGrip != ResizeEdges.None || resizing) && !LayoutLocked) DrawGrip(g);
             }
         }
 
@@ -509,6 +549,7 @@ namespace GlassDesk
         byte presentedOpacity;
         void RenderAndPresent()
         {
+            RefreshInputRegion();
             var surface = App.PanelSurface;
             var bmp = surface.GetBitmap(Width, Height);
             if (bmp != null)
@@ -520,6 +561,47 @@ namespace GlassDesk
                 using (var fallback = RenderBitmap()) frameReady = Push(fallback);
             presentedOpacity = PanelOpacity;
             snapDirty = true;
+            SyncDisplayLayer();
+        }
+
+        void SyncDisplayLayer()
+        {
+            if (displayLayer == null) return;
+            bool visible = Visible && frameReady;
+            if (Native.IsWindowVisible(displayLayer.Handle) != visible)
+                Native.ShowWindow(displayLayer.Handle, visible ? 4 /* SW_SHOWNOACTIVATE */ : 0 /* SW_HIDE */);
+        }
+
+        internal void RefreshInputRegion()
+        {
+            if (displayLayer == null) return;
+            inputAreas.Clear();
+            CollectInputAreas(inputAreas);
+            float radius = T.Sf(PanelRadius);
+            bool same = presentedInputPanel == Panel && presentedInputRadius == radius && presentedInputAreas.Count == inputAreas.Count;
+            for (int i = 0; same && i < inputAreas.Count; i++) same = inputAreas[i] == presentedInputAreas[i];
+            if (same) return;
+
+            using (var region = new Region())
+            using (var outline = Design.Outline(Panel, radius))
+            using (var graphics = Graphics.FromHwnd(Handle))
+            {
+                region.MakeEmpty();
+                foreach (var area in inputAreas) region.Union(area);
+                region.Intersect(outline);
+                IntPtr handle = region.GetHrgn(graphics);
+                if (handle == IntPtr.Zero) return;
+                if (Native.SetWindowRgn(Handle, handle, true) == 0)
+                {
+                    Native.DeleteObject(handle);
+                    return;
+                }
+            }
+            presentedInputPanel = Panel;
+            presentedInputRadius = radius;
+            var previous = presentedInputAreas;
+            presentedInputAreas = inputAreas;
+            inputAreas = previous;
         }
 
         bool hoverWanted;
@@ -537,7 +619,8 @@ namespace GlassDesk
             var src = new Native.POINT(0, 0);
             var dst = new Native.POINT(Left, Top);
             var blend = new Native.BLENDFUNCTION { BlendOp = Native.AC_SRC_OVER, SourceConstantAlpha = PanelOpacity, AlphaFormat = Native.AC_SRC_ALPHA };
-            return Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, dc, ref src, 0, ref blend, Native.ULW_ALPHA);
+            IntPtr window = displayLayer == null ? Handle : displayLayer.Handle;
+            return Native.UpdateLayeredWindow(window, IntPtr.Zero, ref dst, ref size, dc, ref src, 0, ref blend, Native.ULW_ALPHA);
         }
 
         bool Push(Bitmap bmp)
@@ -588,6 +671,9 @@ namespace GlassDesk
         protected virtual void OnResized() { }
         protected virtual bool ResizeFromAnyEdge { get { return false; } }
         protected virtual bool ResizeHeight { get { return true; } }
+        protected virtual bool ShowResizeGrip { get { return true; } }
+        protected virtual bool PassThroughBackground { get { return false; } }
+        protected virtual void CollectInputAreas(List<Rectangle> areas) { }
         protected bool IsResizing { get { return resizing; } }
 
         public bool LayoutLocked { get { return Cfg.LockPositions || Cfg.LockedPanels.Contains(Id); } }
@@ -595,12 +681,13 @@ namespace GlassDesk
 
         [Flags]
         protected enum ResizeEdges { None = 0, Right = 1, Bottom = 2, Left = 4, Top = 8 }
+        protected int ResizeEdgeSize { get { return App.Theme.S(ResizeFromAnyEdge ? 12 : 7); } }
+        protected int ResizeCornerSize { get { return App.Theme.S(ResizeFromAnyEdge ? 26 : 20); } }
 
         protected ResizeEdges ResizeZone(Point p)
         {
             if (!Resizable || LayoutLocked || !Panel.Contains(p)) return ResizeEdges.None;
-            int edge = App.Theme.S(ResizeFromAnyEdge ? 12 : 7);
-            int corner = App.Theme.S(ResizeFromAnyEdge ? 26 : 20);
+            int edge = ResizeEdgeSize, corner = ResizeCornerSize;
             bool left = ResizeFromAnyEdge && p.X - Panel.Left < Panel.Right - p.X;
             bool top = ResizeFromAnyEdge && p.Y - Panel.Top < Panel.Bottom - p.Y;
             int dx = left ? p.X - Panel.Left : Panel.Right - p.X;
@@ -706,7 +793,7 @@ namespace GlassDesk
             }
             ResizeEdges edge = ResizeZone(e.Location);
             Cursor = ResizeCursor(edge);
-            if (hoverGrip != edge) { hoverGrip = edge; Redraw(); }
+            if (ShowResizeGrip && hoverGrip != edge) { hoverGrip = edge; Redraw(); }
             if (!RolledUp) OnHover(edge == ResizeEdges.None ? e.Location : new Point(-1, -1));
         }
 
@@ -739,7 +826,7 @@ namespace GlassDesk
             {
                 if (resizeTimer != null) resizeTimer.Stop();
                 resizing = false;
-                if (!ApplyPendingResize()) Redraw();
+                if (!ApplyPendingResize() && ShowResizeGrip) Redraw();
                 if (ZoomResize) App.SaveZoom(Id, Zoom);
             }
             if (wasMoving) App.SavePosition(Id, PanelBounds);
@@ -770,11 +857,16 @@ namespace GlassDesk
             OnWheel(e.Delta);
         }
 
-        const int WM_MOUSEACTIVATE = 0x21, WM_MOUSEWHEEL = 0x020A;
-        const int MK_CONTROL = 0x0008;
+        const int WM_SIZE = 0x0005, WM_MOUSEACTIVATE = 0x21, WM_SYSCOMMAND = 0x0112, WM_MOUSEWHEEL = 0x020A;
+        const int SIZE_MINIMIZED = 1, MK_CONTROL = 0x0008, SC_MINIMIZE = 0xF020;
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == WM_MOUSEACTIVATE) { m.Result = new IntPtr(3); return; } // MA_NOACTIVATE
+            if (m.Msg == WM_SYSCOMMAND && !MinimizeBox && (m.WParam.ToInt64() & 0xFFF0) == SC_MINIMIZE)
+            {
+                m.Result = IntPtr.Zero;
+                return;
+            }
             if (m.Msg == WM_MOUSEWHEEL)
             {
                 long wheel = m.WParam.ToInt64();
@@ -785,6 +877,16 @@ namespace GlassDesk
                 }
             }
             base.WndProc(ref m);
+            if (m.Msg == WM_SIZE && m.WParam.ToInt64() == SIZE_MINIMIZED && !MinimizeBox && IsHandleCreated)
+            {
+                // A direct ShowWindow call can bypass WM_SYSCOMMAND. Restore after it finishes.
+                BeginInvoke(new Action(delegate
+                {
+                    if (!Wanted || !Visible || !IsHandleCreated || !Native.IsIconic(Handle)) return;
+                    Native.ShowWindow(Handle, 4 /* SW_SHOWNOACTIVATE */);
+                    Redraw();
+                }));
+            }
         }
 
         // ------------- small drawing helpers for subclasses -------------

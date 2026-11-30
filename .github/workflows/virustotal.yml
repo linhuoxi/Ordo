@@ -1,4 +1,4 @@
-# Scans every GlassDesk release on VirusTotal and writes the result into the release notes.
+# Scans Ordo release files on VirusTotal and writes the result into the release notes.
 # Setup (once): make a free account at virustotal.com, copy your API key (profile menu > API key),
 # then on GitHub: Settings > Secrets and variables > Actions > New repository secret,
 # name it VT_API_KEY and paste the key.
@@ -33,7 +33,7 @@ jobs:
             exit 0
           fi
           mkdir files && cd files
-          gh release download "$TAG" -R "$REPO" -p '*.msi' -p '*.exe' -p '*.apk' -p '*.AppImage' -p '*.deb' || true
+          gh release download "$TAG" -R "$REPO" -p '*.msi' -p '*.exe' || true
           report="### 🛡️ VirusTotal"$'\n\n'"| File | Result |"$'\n'"|---|---|"
           flagged=0
           for f in *; do
@@ -53,9 +53,6 @@ jobs:
             report="$report"$'\n'"| [$f](https://www.virustotal.com/gui/file/$sha) | $mark |"
             echo "$f: $bad / $total $names"
           done
-          if [ "$flagged" -eq 1 ]; then
-            report="$report"$'\n\n'"_Detections by a few scanners on new, unsigned apps are usually false alarms from machine-learning guesses. GlassDesk is open source: every line is in this repository._"
-          fi
           old=$(gh release view "$TAG" -R "$REPO" --json body -q .body | sed '/^### 🛡️ VirusTotal/,$d')
           printf '%s\n\n%s\n' "$old" "$report" > notes.md
           gh release edit "$TAG" -R "$REPO" --notes-file notes.md

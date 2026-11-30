@@ -16,6 +16,17 @@ function Assert($condition, $message) { if (!$condition) { throw $message } }
 
 try {
     $app.StartPreview($true)
+    $normalizer = $assembly.GetType('GlassDesk.Native').GetMethod('NormalizeShellAlpha', [Reflection.BindingFlags]'Static,NonPublic')
+    $pixels = [byte[]]@(255,64,128,0, 20,30,40,80, 255,100,0,128)
+    $data = [Drawing.Imaging.BitmapData]::new()
+    $data.Stride = $pixels.Length
+    $data.Scan0 = [Runtime.InteropServices.Marshal]::AllocHGlobal($pixels.Length)
+    try {
+        [Runtime.InteropServices.Marshal]::Copy($pixels, 0, $data.Scan0, $pixels.Length)
+        Assert ($normalizer.Invoke($null, [object[]]@($data,3,1))) 'Shell alpha was not detected.'
+        [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $pixels, 0, $pixels.Length)
+        Assert (($pixels -join ',') -ceq '0,0,0,0,20,30,40,80,128,50,0,128') 'Shell icon edges still contain invalid premultiplied colors.'
+    } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($data.Scan0) }
     $preview = [Drawing.Bitmap]::new(240, 120)
     $graphics = [Drawing.Graphics]::FromImage($preview)
     try {

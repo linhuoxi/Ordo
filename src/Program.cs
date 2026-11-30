@@ -8,7 +8,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle(GlassDesk.App.ProductName)]
-[assembly: System.Reflection.AssemblyCompany("Stapc-svg")]
+[assembly: System.Reflection.AssemblyCompany(GlassDesk.App.ProductName)]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Stapc-svg")]
 [assembly: System.Reflection.AssemblyProduct(GlassDesk.App.ProductName)]
 [assembly: System.Reflection.AssemblyDescription("Desktop organizer and widgets")]
@@ -29,12 +29,19 @@ namespace GlassDesk
             bool first;
             string user = Environment.UserName.Replace("\\", "_");
             bool quiet = Array.IndexOf(args, "--startup") >= 0;
-            if (Array.IndexOf(args, "--exit") >= 0) return AskRunningToExit(user);
+            DesktopAction desktopAction;
+            bool fromDesktopMenu = DesktopMenu.TryGetAction(args, out desktopAction);
+            if (Array.IndexOf(args, "--exit") >= 0 || fromDesktopMenu && desktopAction == DesktopAction.Exit) return AskRunningToExit(user);
             using (var mutex = new Mutex(true, "GlassDesk_SingleInstance_" + user, out first))
             using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, "GlassDesk_ShowSettings_" + user))
             using (var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "GlassDesk_Exit_" + user))
             {
-                if (!first) { if (!quiet) signal.Set(); return 0; }   // already running: ask it to open settings
+                if (!first)
+                {
+                    if (fromDesktopMenu) return DesktopMenu.Send(desktopAction) ? 0 : 1;
+                    if (!quiet) signal.Set();
+                    return 0;
+                }
 
                 Native.MakeDpiAware();
                 Application.EnableVisualStyles();
@@ -56,7 +63,8 @@ namespace GlassDesk
                     return 1;
                 }
                 var invoker = new Control(); invoker.CreateControl();
-                if (!quiet) app.ShowSettings();
+                if (fromDesktopMenu) invoker.BeginInvoke(new Action(delegate { app.RunDesktopAction(desktopAction); }));
+                else if (!quiet) app.ShowSettings();
                 ThreadPool.RegisterWaitForSingleObject(signal, delegate
                 {
                     try { invoker.BeginInvoke(new Action(delegate { app.ShowSettings(); })); } catch { }

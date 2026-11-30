@@ -45,7 +45,6 @@ namespace GlassDesk
         public bool ShowClock = true, ShowSeconds = false, Clock24 = true;
         public string ClockStyle = "off";       // photo / mine (your own photos) / drawn / off
         public string ClockPhotos = "";         // the folder of your own clock photos
-        public string Language = "auto";      // auto = the Windows display language   // photo, drawn or off
         public bool ShowSystem = true, ShowCalendar = true, ShowNotes = true;
         public string NotesText = "Double-click to write a note.\n\n- Tidy desktop\n- Try the settings (tray icon)";
         public bool ShowWeather = true, WeatherF = false, WeatherScene = true;
@@ -63,7 +62,7 @@ namespace GlassDesk
         public int WallpaperMinutes = 30;
         public bool AutoBackup = true;
         public Dictionary<string, string> FenceColor = new Dictionary<string, string>();   // fence id -> RRGGBB
-        public const float MinFenceZoom = 0.65f, MaxFenceZoom = 1.8f;
+        public const float MinFenceZoom = 0.65f, MaxFenceZoom = 3.6f;
         public const int MaxFenceTransparency = 80;
         public const int MaxFenceRadius = 40;
         public Dictionary<string, float> FenceIconZoom = new Dictionary<string, float>();
@@ -217,7 +216,6 @@ namespace GlassDesk
                 case "ShowSeconds": ShowSeconds = B(v); return;
                 case "ClockStyle": ClockStyle = v.Trim(); return;
                 case "ClockPhotos": ClockPhotos = v; return;
-                case "Language": Language = v.Trim(); return;
                 case "Clock24": Clock24 = B(v); return;
                 case "ShowSystem": ShowSystem = B(v); return;
                 case "ShowCalendar": ShowCalendar = B(v); return;
@@ -351,7 +349,7 @@ namespace GlassDesk
                 w("Look", Look); w("Theme", Theme); w("Accent", (Accent.ToArgb() & 0xFFFFFF).ToString("X6"));
                 w("Blur", b(GlassOn)); w("GlassStyle", GlassStyle); w("LiquidKind", LiquidKind); w("Opacity", Opacity.ToString(CultureInfo.InvariantCulture));
                 w("Radius", Radius.ToString(CultureInfo.InvariantCulture)); w("UiScale", UiScale.ToString(CultureInfo.InvariantCulture));
-                w("ShowClock", b(ShowClock)); w("ShowSeconds", b(ShowSeconds)); w("Clock24", b(Clock24)); w("ClockStyle", ClockStyle); w("ClockPhotos", ClockPhotos ?? ""); w("Language", Language);
+                w("ShowClock", b(ShowClock)); w("ShowSeconds", b(ShowSeconds)); w("Clock24", b(Clock24)); w("ClockStyle", ClockStyle); w("ClockPhotos", ClockPhotos ?? "");
                 w("ShowSystem", b(ShowSystem)); w("ShowCalendar", b(ShowCalendar)); w("ShowNotes", b(ShowNotes));
                 w("NotesText", Esc(NotesText));
                 w("ShowFences", b(ShowFences)); w("HideEmptyFences", b(HideEmptyFences)); w("HideDesktopIcons", b(HideDesktopIcons));

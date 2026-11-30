@@ -25,7 +25,7 @@ namespace GlassDesk
 
         readonly App app;
         readonly Timer timer;
-        bool wasDown;
+        bool wasDown, doubleClickEnabled;
         int lastDownAt; Point lastDownPt;
 
         public DesktopDoubleClick(App app)
@@ -34,15 +34,42 @@ namespace GlassDesk
             timer = new Timer { Interval = 15 };
             timer.Tick += delegate { Check(); };
         }
-        public bool Enabled { get { return timer.Enabled; } set { if (value && Native.IsWindows) timer.Start(); else timer.Stop(); } }
+        public bool Enabled
+        {
+            get { return doubleClickEnabled; }
+            set { doubleClickEnabled = value; UpdateMonitoring(); }
+        }
+
+        internal void UpdateMonitoring()
+        {
+            bool shouldRun = Native.IsWindows && (doubleClickEnabled || app.SelectedLooseIcon != null);
+            if (shouldRun == timer.Enabled) return;
+            if (shouldRun)
+            {
+                wasDown = PrimaryButtonDown();
+                timer.Start();
+            }
+            else
+            {
+                lastDownAt = 0;
+                timer.Stop();
+            }
+        }
+
         public void Dispose() { timer.Dispose(); }
 
         static string Cls(IntPtr h) { var sb = new StringBuilder(64); GetClassName(h, sb, sb.Capacity); return sb.ToString(); }
 
         /// <summary>True when the point is on the Windows desktop itself (not on an app, the taskbar or a GlassDesk panel).</summary>
-        static bool OnDesktop(Point p)
+        internal static bool OnDesktop(Point p)
         {
-            IntPtr h = WindowFromPoint(new POINT { x = p.X, y = p.Y });
+            return IsDesktopWindow(WindowAt(p));
+        }
+
+        static IntPtr WindowAt(Point p) { return WindowFromPoint(new POINT { x = p.X, y = p.Y }); }
+
+        static bool IsDesktopWindow(IntPtr h)
+        {
             if (h == IntPtr.Zero) return false;
             string c = Cls(h);
             if (c == "SysListView32") { IntPtr par = GetParent(h); if (par == IntPtr.Zero || Cls(par) != "SHELLDLL_DefView") return false; }
@@ -51,15 +78,23 @@ namespace GlassDesk
             return root == "Progman" || root == "WorkerW";
         }
 
-        void Check()
+        static bool PrimaryButtonDown()
         {
             int vk = GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 2 : 1;
-            bool down = Native.GetAsyncKeyState(vk) < 0;
+            return Native.GetAsyncKeyState(vk) < 0;
+        }
+
+        void Check()
+        {
+            bool down = PrimaryButtonDown();
             if (down == wasDown) return;
             wasDown = down;
             if (!down) return;
             Point p = Cursor.Position;
-            if (!OnDesktop(p)) { lastDownAt = 0; return; }
+            IntPtr target = WindowAt(p);
+            var selected = app.SelectedLooseIcon;
+            if (selected != null && (!selected.IsHandleCreated || target != selected.Handle)) app.SelectLooseIcon(null);
+            if (!doubleClickEnabled || !IsDesktopWindow(target)) { lastDownAt = 0; return; }
             int now = Environment.TickCount;
             int dx = GetSystemMetrics(36 /* SM_CXDOUBLECLK */), dy = GetSystemMetrics(37);
             if (lastDownAt != 0 && unchecked(now - lastDownAt) <= GetDoubleClickTime() && Math.Abs(p.X - lastDownPt.X) <= dx && Math.Abs(p.Y - lastDownPt.Y) <= dy)

@@ -1,4 +1,4 @@
-# GlassDesk translation: English<TAB>translation. \n = new line. Missing lines stay in English.
+# Ordo 简体中文界面文案。英文键与中文用制表符分开，\n 表示换行。
 GlassDesk settings	GlassDesk 桌面整理设置
 Ordo desktop settings	Ordo 桌面整理设置
 Light, dark, or follow the Windows setting.	选择浅色、深色，或跟随 Windows 设置。
@@ -21,7 +21,7 @@ Use Windows desktop	切回 Windows 桌面
 Close desktop file groups and restore the Windows icon view.	收起桌面文件分组，恢复系统图标。保留整理规则。
 Windows did not confirm that desktop icons are visible. Try restoring them again.	Windows 尚未确认桌面图标已显示，盒子会继续保留。请再试一次。
 Desktop context menu	桌面右键入口
-Open settings from the desktop. On Windows 11, choose Show more options.	从桌面空白处右键打开设置。Windows 11 请选「显示更多选项」。
+Open settings from the desktop. On Windows 11, choose Show more options.	从桌面空白处右键打开「Ordo 桌面」菜单。Windows 11 请选「显示更多选项」。
 Fence template	盒子模板
 Create a fence with a name and file matching rules from a JSON file.	从 JSON 文件创建盒子，并按模板中的规则整理桌面文件。
 Import template…	导入模板…
@@ -79,6 +79,7 @@ Close stack	收起堆叠
 Open stack	展开堆叠
 Turn off stacks	关闭堆叠功能
 Open	打开
+All files	所有文件
 Empty Recycle Bin	清空回收站
 Show in File Explorer	在文件资源管理器中显示
 Copy path	复制路径

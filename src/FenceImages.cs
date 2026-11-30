@@ -5,15 +5,16 @@ using System.Windows.Forms;
 
 namespace GlassDesk
 {
-    /// <summary>Loads visible tiles on a background shell thread and repaints in batches.</summary>
+    /// <summary>Loads visible tiles in the background and repaints in batches.</summary>
     internal sealed class FenceImages : IDisposable
     {
         const int CacheLimit = 256;
         readonly Control dispatcher;
-        readonly Worker worker = new Worker("Ordo file images", true);
+        Worker icons, thumbnails, recycleBin;
         readonly LinkedList<DesktopItem> order = new LinkedList<DesktopItem>();
         readonly Dictionary<DesktopItem, LinkedListNode<DesktopItem>> cache = new Dictionary<DesktopItem, LinkedListNode<DesktopItem>>();
-        readonly HashSet<FenceWindow> invalidated = new HashSet<FenceWindow>();
+        readonly HashSet<Control> invalidated = new HashSet<Control>();
+        readonly HashSet<Control> waiting = new HashSet<Control>();
         readonly Timer repaint = new Timer { Interval = 40 };
         volatile bool disposed;
         string backgroundPath;
@@ -29,12 +30,18 @@ namespace GlassDesk
             repaint.Tick += delegate
             {
                 repaint.Stop();
-                foreach (var fence in invalidated) if (!fence.IsDisposed) fence.Redraw();
+                foreach (var owner in invalidated)
+                {
+                    if (owner.IsDisposed) continue;
+                    var fence = owner as FenceWindow;
+                    if (fence != null) fence.Redraw();
+                    else owner.Invalidate();
+                }
                 invalidated.Clear();
             };
         }
 
-        public Bitmap Get(DesktopItem item, FenceWindow fence)
+        public Bitmap Get(DesktopItem item, Control owner, bool recycleBinHasItems)
         {
             LinkedListNode<DesktopItem> used;
             if (cache.TryGetValue(item, out used) && item.FenceImage != null)
@@ -46,21 +53,55 @@ namespace GlassDesk
             if (!item.FenceImageRequested && !disposed)
             {
                 int revision = item.FenceImageRevision;
-                item.FenceImageRequested = worker.TryDo(delegate { Load(item, fence, revision); });
+                bool thumbnail = owner is FenceWindow && Organizer.CategoryOf(item) == "images";
+                var loader = thumbnail ? ThumbnailWorker() : IconWorker();
+                item.FenceImageRequested = loader.TryDo(delegate { Load(item, owner, revision, thumbnail, recycleBinHasItems); });
+                if (!item.FenceImageRequested) waiting.Add(owner);
             }
             return null;
         }
 
-        void Load(DesktopItem item, FenceWindow fence, int revision)
+        Worker IconWorker()
+        {
+            if (icons == null) icons = new Worker("Ordo file icons", true, 2);
+            return icons;
+        }
+
+        void Load(DesktopItem item, Control owner, int revision, bool thumbnail, bool recycleBinHasItems)
         {
             if (disposed) return;
-            Bitmap image;
-            if (item.IsRecycleBin) image = Native.GetStockIcon(Native.RecycleBinFull() ? 32u : 31u);
-            else if (Organizer.CategoryOf(item) == "images") image = Native.GetImageThumbnail(item.Path) ?? Native.GetShellIcon(item.Path);
-            else image = Native.GetShellIcon(item.Path);
-            bool elevation = !item.IsDir && Native.HasElevationBadge(item.Path, item.Ext);
-            try { dispatcher.BeginInvoke(new Action(delegate { Complete(item, fence, revision, image, elevation); })); }
+            Bitmap image = null;
+            bool elevation = false;
+            if (System.Threading.Volatile.Read(ref item.FenceImageRevision) == revision)
+            {
+                bool fileTile = owner is FenceWindow;
+                if (item.IsRecycleBin) image = Native.GetStockIcon(recycleBinHasItems ? 32u : 31u);
+                else if (thumbnail) image = Native.GetImageThumbnail(item.Path) ?? Native.GetShellIcon(item.Path);
+                else image = Native.GetShellIcon(item.Path);
+                elevation = fileTile && !item.IsDir && Native.HasElevationBadge(item.Path, item.Ext);
+            }
+            try { dispatcher.BeginInvoke(new Action(delegate { Complete(item, owner, revision, image, elevation); })); }
             catch (InvalidOperationException) { if (image != null) image.Dispose(); }
+        }
+
+        public bool ReadRecycleBin(bool includeFolders, Action<bool, List<string>> completed)
+        {
+            if (disposed) return false;
+            if (recycleBin == null) recycleBin = new Worker("Ordo recycle bin", true);
+            return recycleBin.TryDo(delegate
+            {
+                if (disposed) return;
+                bool full = Native.RecycleBinFull();
+                var folders = includeFolders ? Native.RecycleBinFolders() : null;
+                try { dispatcher.BeginInvoke(new Action(delegate { if (!disposed) completed(full, folders); })); }
+                catch (InvalidOperationException) { }
+            });
+        }
+
+        Worker ThumbnailWorker()
+        {
+            if (thumbnails == null) thumbnails = new Worker("Ordo thumbnails", true);
+            return thumbnails;
         }
 
         public Bitmap GetBackground(string path)
@@ -76,7 +117,7 @@ namespace GlassDesk
             if (!backgroundRequested && !string.IsNullOrEmpty(path))
             {
                 int revision = backgroundRevision;
-                backgroundRequested = worker.TryDo(delegate { LoadBackground(path, revision); });
+                backgroundRequested = ThumbnailWorker().TryDo(delegate { LoadBackground(path, revision); });
             }
             return background;
         }
@@ -97,8 +138,14 @@ namespace GlassDesk
             catch (InvalidOperationException) { if (image != null) image.Dispose(); }
         }
 
-        void Complete(DesktopItem item, FenceWindow fence, int revision, Bitmap image, bool elevation)
+        void Complete(DesktopItem item, Control owner, int revision, Bitmap image, bool elevation)
         {
+            if (!disposed && waiting.Count != 0)
+            {
+                invalidated.UnionWith(waiting);
+                waiting.Clear();
+                if (!repaint.Enabled) repaint.Start();
+            }
             if (disposed || item.FenceImageRevision != revision)
             {
                 if (image != null) image.Dispose();
@@ -118,11 +165,12 @@ namespace GlassDesk
                     oldest.ClearFenceImage();
                 }
             }
-            if (fence.IsDisposed) return;
-            if (!fence.Visible) fence.InvalidateFrame();
+            if (owner.IsDisposed) return;
+            var fence = owner as FenceWindow;
+            if (fence != null && !fence.Visible) fence.InvalidateFrame();
             else
             {
-                invalidated.Add(fence);
+                invalidated.Add(owner);
                 if (!repaint.Enabled) repaint.Start();
             }
         }
@@ -130,11 +178,13 @@ namespace GlassDesk
         public void Dispose()
         {
             disposed = true;
-            worker.Stop();
+            if (icons != null) icons.Stop();
+            if (thumbnails != null) thumbnails.Stop();
+            if (recycleBin != null) recycleBin.Stop();
             repaint.Dispose();
             if (background != null) background.Dispose();
             foreach (var item in order) item.ClearFenceImage();
-            order.Clear(); cache.Clear(); invalidated.Clear();
+            order.Clear(); cache.Clear(); invalidated.Clear(); waiting.Clear();
         }
     }
 }

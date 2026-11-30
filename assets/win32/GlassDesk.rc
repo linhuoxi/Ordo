@@ -12,11 +12,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Stapc-svg"
+      VALUE "CompanyName", "Ordo"
       VALUE "FileDescription", "Ordo desktop organizer and widgets"
       VALUE "FileVersion", "VSTR"
       VALUE "InternalName", "Ordo"
-      VALUE "LegalCopyright", "Copyright (c) 2026 Stapc-svg. Open source: github.com/Stapc-svg/GlassDesk"
+      VALUE "LegalCopyright", "Copyright (c) 2026 Stapc-svg. Open source: github.com/linhuoxi/Ordo"
       VALUE "OriginalFilename", "Ordo.exe"
       VALUE "ProductName", "Ordo"
       VALUE "ProductVersion", "VSTR"

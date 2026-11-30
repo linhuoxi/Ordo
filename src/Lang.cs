@@ -1,5 +1,4 @@
-// GlassDesk - translations. Text in the app is written in English; Lang.L("…") looks it up in the
-// chosen language's table (assets/lang/<code>.txt, built into the exe). Missing lines stay English.
+// Simplified Chinese strings embedded from assets/lang/zh.txt.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -12,14 +11,7 @@ namespace GlassDesk
 {
     internal static class Lang
     {
-        /// <summary>Code, name shown in the menu (in its own language).</summary>
-        public static readonly string[][] Languages =
-        {
-            new[] { "en", "English" }, new[] { "zh", "简体中文" }, new[] { "es", "Español" }, new[] { "ru", "Русский" },
-        };
-
         static Dictionary<string, string> table;
-        public static string Code = "en";
 
         public static string L(string en)
         {
@@ -28,41 +20,21 @@ namespace GlassDesk
             return table.TryGetValue(en, out t) ? t : en;
         }
 
-        /// <summary>"auto" follows the Windows display language.</summary>
-        public static void Init(string choice)
+        public static void Init()
         {
-            string code = string.IsNullOrEmpty(choice) || choice == "auto" ? FromWindows() : choice;
-            table = null; Code = "en";
-            if (code != "en")
-            {
-                var t = Load(code);
-                if (t != null) { table = t; Code = code; }
-            }
-            // dates, month and day names follow the language you picked
-            if (choice != null && choice != "auto")
-                try
-                {
-                    var c = CultureInfo.GetCultureInfo(code == "zh" ? "zh-CN" : code);
-                    Thread.CurrentThread.CurrentCulture = c; Thread.CurrentThread.CurrentUICulture = c;
-                    CultureInfo.DefaultThreadCurrentCulture = c; CultureInfo.DefaultThreadCurrentUICulture = c;
-                }
-                catch { }
+            if (table == null) table = Load();
+            var culture = CultureInfo.GetCultureInfo("zh-CN");
+            Thread.CurrentThread.CurrentCulture = culture;
+            Thread.CurrentThread.CurrentUICulture = culture;
+            CultureInfo.DefaultThreadCurrentCulture = culture;
+            CultureInfo.DefaultThreadCurrentUICulture = culture;
         }
 
-        static string FromWindows()
-        {
-            var ui = CultureInfo.CurrentUICulture;
-            if (ui.TwoLetterISOLanguageName == "zh")
-                return ui.Name.EndsWith("TW") || ui.Name.EndsWith("HK") || ui.Name.EndsWith("MO") || ui.Name.Contains("Hant") ? "zh-TW" : "zh";
-            foreach (var l in Languages) if (l[0] == ui.TwoLetterISOLanguageName) return l[0];
-            return "en";
-        }
-
-        static Dictionary<string, string> Load(string code)
+        static Dictionary<string, string> Load()
         {
             try
             {
-                using (var s = typeof(Lang).Assembly.GetManifestResourceStream("GlassDesk.lang." + code + ".txt"))
+                using (var s = typeof(Lang).Assembly.GetManifestResourceStream("GlassDesk.lang.zh.txt"))
                 {
                     if (s == null) return null;
                     var d = new Dictionary<string, string>();
@@ -83,13 +55,9 @@ namespace GlassDesk
             catch (Exception ex) { Program.Log(ex); return null; }
         }
 
-        /// <summary>A font that has the letters of this language (Segoe UI has no Chinese or Japanese).</summary>
         public static string Font(string normal)
         {
-            if (Code == "zh") return Theme.Pick("Microsoft YaHei UI", "Microsoft YaHei", normal);
-            if (Code == "zh-TW") return Theme.Pick("Microsoft JhengHei UI", "Microsoft JhengHei", normal);
-            if (Code == "ja") return Theme.Pick("Yu Gothic UI", "Meiryo UI", normal);
-            return normal;
+            return Theme.Pick("Microsoft YaHei UI", "Microsoft YaHei", normal);
         }
 
         /// <summary>Translates a menu's items (and sub-menus) right before it opens.</summary>

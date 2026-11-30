@@ -44,7 +44,9 @@ namespace GlassDesk
                 if (!iconTried)
                 {
                     iconTried = true;
-                    icon = IsRecycleBin ? Native.GetStockIcon(Native.RecycleBinFull() ? 32u : 31u) : Native.GetShellIcon(Path);
+                    if (IsRecycleBin)
+                        icon = Native.GetStockIcon(App.Current != null && App.Current.RecycleBinHasItems ? 32u : 31u);
+                    else icon = Native.GetShellIcon(Path);
                 }
                 return icon;
             }
@@ -192,7 +194,7 @@ namespace GlassDesk
         }
     }
 
-    internal enum FenceKind { Category, Custom, Folder, Recent, Text }
+    internal enum FenceKind { Category, Custom, Folder, Recent, Text, LooseIcon }
 
     internal class FenceWindow : GlassWindow
     {
@@ -204,6 +206,7 @@ namespace GlassDesk
         public bool IsFolder { get { return Kind == FenceKind.Folder; } }
         bool IsText { get { return Kind == FenceKind.Text; } }
         bool IsRecent { get { return Kind == FenceKind.Recent; } }
+        bool IsLoose { get { return Kind == FenceKind.LooseIcon; } }
         /// <summary>Category and custom fences hold desktop items; folder fences show a folder.</summary>
         public bool HoldsDesktopItems { get { return Kind == FenceKind.Category || Kind == FenceKind.Custom; } }
         public string Caption;
@@ -256,12 +259,15 @@ namespace GlassDesk
 
         // drag & drop state
         DesktopItem pressItem; Point pressPt; bool suppressClick;
+        Point? desktopDrop;
+        bool copyToDesktop;
         int dropTile = -1; bool dropFence;
 
         public FenceWindow(App app, string id, string key, string caption, FenceKind kind) : base(app, id)
         {
             Key = key; Caption = caption; Kind = kind;
-            Resizable = true;
+            Resizable = !IsLoose;
+            MinimizeBox = false; // Show Desktop should keep fences at their desktop size.
             MinPanel = new Size(170, 110);
             AllowDrop = HoldsDesktopItems || IsFolder;
         }
@@ -284,14 +290,29 @@ namespace GlassDesk
         float IconScale { get { return displayedZoom ?? TargetZoom; } }
         public int CornerRadius { get { return Style.Number(FenceOption.CornerRadius, Design.PanelRadius, 0, Settings.MaxFenceRadius); } }
         protected override Color PanelFill { get { return Gfx.WithAlpha(Style.Ink(FenceOption.BackgroundColor, T.Tint), (int)Math.Round(255 * (100 - Cfg.FenceTransparency) / 100f)); } }
-        protected override bool DrawPanelShadow { get { return Cfg.ShowFenceShadow; } }
+        protected override bool DrawPanelShadow { get { return !IsLoose && Cfg.ShowFenceShadow; } }
         protected override bool DrawPanelBorder { get { return Style.Enabled(FenceOption.Border, true); } }
-        protected override byte PanelOpacity { get { return Cfg.OpaqueFenceOnHover && MouseOverPanel ? (byte)255 : (byte)Math.Round(255 * (100 - Cfg.WholeFenceTransparency) / 100f); } }
-        protected override float PanelRadius { get { return CornerRadius; } }
-        bool IconsOnly { get { return Style.Enabled(FenceOption.IconsOnly); } }
-        int ImageSize { get { return T.S(36 * IconScale); } }
-        int TileW { get { return Math.Max(T.S(IconsOnly ? 32 : 54), ImageSize) + T.S(Style.Number(FenceOption.HorizontalGap, 18, 4, 80)); } }
-        int TileH { get { return ImageSize + T.S(Style.Number(FenceOption.VerticalGap, 8, 4, 80) + (IconsOnly ? 0 : 10 + TextSize(FenceOption.IconSize, 12) * 2.65f)); } }
+        protected override byte PanelOpacity { get { return IsLoose || Cfg.OpaqueFenceOnHover && MouseOverPanel ? (byte)255 : (byte)Math.Round(255 * (100 - Cfg.WholeFenceTransparency) / 100f); } }
+        protected override float PanelRadius { get { return IsLoose ? 0 : CornerRadius; } }
+        bool IconsOnly { get { return !IsLoose && Style.Enabled(FenceOption.IconsOnly); } }
+        int HorizontalGap { get { return T.S(Style.Number(FenceOption.HorizontalGap, 18, 4, 80)); } }
+        int ImageTopInset { get { return IconsOnly ? T.S(Style.Number(FenceOption.VerticalGap, 8, 4, 80)) / 2 : T.S(6); } }
+        int ImageSize
+        {
+            get
+            {
+                if (IsLoose) return T.S(36);
+                int size = T.S(36 * IconScale);
+                if (Panel.IsEmpty) return size;
+                var content = Content;
+                int available = Math.Min(content.Width - HorizontalGap, content.Height - ImageTopInset);
+                return Math.Max(1, Math.Min(size, available));
+            }
+        }
+        int TileW { get { return IsLoose ? Math.Max(1, Panel.Width) : Math.Max(T.S(IconsOnly ? 32 : 54), ImageSize) + HorizontalGap; } }
+        int TileH { get { return IsLoose ? Math.Max(1, Panel.Height) : ImageSize + T.S(Style.Number(FenceOption.VerticalGap, 8, 4, 80) + (IconsOnly ? 0 : 10 + TextSize(FenceOption.IconSize, 12) * 2.65f)); } }
+        Font LooseLabelFont { get { return Gfx.F(T.FontName, T.Sf(12), FontStyle.Regular); } }
+        bool OpensOnSingleClick { get { return IsLoose ? Native.DesktopUsesSingleClick() : Cfg.SingleClickOpen; } }
 
         int TextSize(FenceOption size, int fallback) { return Style.Number(size, fallback, 8, 28); }
         Font StyledFont(FenceOption family, FenceOption size, int fallback, FontStyle weight)
@@ -308,6 +329,7 @@ namespace GlassDesk
 
         protected override void PaintPanelSurface(Graphics g, RectangleF bounds, float radius, Color stroke)
         {
+            if (IsLoose) return;
             Bitmap backgroundImage = App.FenceBackground(Style.Read(FenceOption.BackgroundImage));
             if (backgroundImage == null) { base.PaintPanelSurface(g, bounds, radius, stroke); return; }
 
@@ -363,6 +385,7 @@ namespace GlassDesk
         }
         public override Size PreferredPanelSize(Size saved)
         {
+            if (IsLoose) return LooseIconSize(T);
             Size s = saved;
             if (App.Preview)   // screenshots: GLASSDESK_PREVIEW_FENCES=cat.images:small,...
                 foreach (string part in (Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_FENCES") ?? "").Split(','))
@@ -377,6 +400,17 @@ namespace GlassDesk
             }
             if (Collapsed) s.Height = TitleH;
             return s;
+        }
+
+        internal static Size LooseIconSize(Theme theme) { return new Size(theme.S(96), theme.S(94)); }
+
+        void LooseItemBounds(out Rectangle image, out Rectangle label)
+        {
+            int size = ImageSize;
+            image = new Rectangle(Panel.X + (Panel.Width - size) / 2, Panel.Y + ImageTopInset, size, size);
+            int inset = T.S(5), labelTop = image.Bottom + T.S(4);
+            label = new Rectangle(Panel.Left + inset, labelTop, Panel.Width - 2 * inset,
+                Math.Max(0, Math.Min(Panel.Bottom - labelTop, 2 * LooseLabelFont.Height)));
         }
 
         public bool HasSameItems(List<DesktopItem> items)
@@ -442,6 +476,7 @@ namespace GlassDesk
         {
             get
             {
+                if (IsLoose) return Panel;
                 int top = (TitleBelow ? 0 : TitleH) + (SeparateTabs && !TabsBelow ? TitleH : 0);
                 return new Rectangle(Panel.X + Gap, Panel.Y + top, Panel.Width - 2 * Gap, Math.Max(0, Panel.Height - HeaderSpace - Gap / 2));
             }
@@ -474,6 +509,13 @@ namespace GlassDesk
         int HitItem(Point p)
         {
             if (Collapsed || !Content.Contains(p)) return -1;
+            if (IsLoose)
+            {
+                if (Tiles.Count == 0) return -1;
+                Rectangle image, label;
+                LooseItemBounds(out image, out label);
+                return Rectangle.Inflate(image, T.S(3), T.S(3)).Contains(p) || label.Contains(p) ? 0 : -1;
+            }
             Rectangle c = Content;
             int cols = Cols, x = p.X - c.X;
             if (x < 0 || x >= cols * TileW) return -1;
@@ -481,12 +523,54 @@ namespace GlassDesk
             return index < Tiles.Count ? index : -1;
         }
 
-        protected override bool IsDragArea(Point p) { return TitleBar.Contains(p) || SeparateTabs && TabsBar.Contains(p); }
+        protected override bool IsDragArea(Point p) { return !IsLoose && (TitleBar.Contains(p) || SeparateTabs && TabsBar.Contains(p)); }
         protected override bool ResizeFromAnyEdge { get { return true; } }
         protected override bool ResizeHeight { get { return !Collapsed; } }
+        protected override bool ShowResizeGrip { get { return false; } }
+        protected override bool PassThroughBackground { get { return true; } }
+
+        protected override void CollectInputAreas(List<Rectangle> areas)
+        {
+            if (IsLoose)
+            {
+                if (Tiles.Count == 0) return;
+                Rectangle image, label;
+                LooseItemBounds(out image, out label);
+                areas.Add(Rectangle.Inflate(image, T.S(3), T.S(3)));
+                areas.Add(label);
+                return;
+            }
+            if (AllowDrop && App.FileDragActive)
+            {
+                areas.Add(Panel);
+                return;
+            }
+            areas.Add(TitleBar);
+            if (Collapsed) return;
+            if (SeparateTabs) areas.Add(TabsBar);
+            var content = Content;
+            if (IsText) areas.Add(content);
+            else
+            {
+                int height = TileH, width = TileW, cols = Cols, top = content.Top - scroll;
+                int rows = Tiles.Count / cols;
+                areas.Add(Rectangle.Intersect(content, new Rectangle(content.X, top, cols * width, rows * height)));
+                areas.Add(Rectangle.Intersect(content, new Rectangle(content.X, top + rows * height, Tiles.Count % cols * width, height)));
+            }
+            if (LayoutLocked) return;
+            int edge = ResizeEdgeSize, corner = ResizeCornerSize;
+            areas.Add(new Rectangle(Panel.Left, Panel.Top, edge + 1, Panel.Height));
+            areas.Add(new Rectangle(Panel.Right - edge, Panel.Top, edge, Panel.Height));
+            areas.Add(new Rectangle(Panel.Left, Panel.Top, Panel.Width, edge + 1));
+            areas.Add(new Rectangle(Panel.Left, Panel.Bottom - edge, Panel.Width, edge));
+            areas.Add(new Rectangle(Panel.Left, Panel.Top, corner + 1, corner + 1));
+            areas.Add(new Rectangle(Panel.Right - corner, Panel.Top, corner, corner + 1));
+            areas.Add(new Rectangle(Panel.Left, Panel.Bottom - corner, corner + 1, corner));
+            areas.Add(new Rectangle(Panel.Right - corner, Panel.Bottom - corner, corner, corner));
+        }
 
         // ================================================================ painting
-        protected override void PaintContent(Graphics g)
+        void PaintHeader(Graphics g)
         {
             Rectangle titleBar = TitleBar;
             var titleR = Rectangle.Inflate(titleBar, -T.S(14), 0);
@@ -517,7 +601,12 @@ namespace GlassDesk
                 int line = TitleBelow ? titleBar.Top : titleBar.Bottom - 1;
                 g.DrawLine(pen, Panel.X + T.S(12), line, Panel.Right - T.S(12), line);
             }
+        }
 
+        protected override void PaintContent(Graphics g)
+        {
+            if (!IsLoose) PaintHeader(g);
+            if (Collapsed) return;
             Rectangle c = Content;
             if (IsText)
             {
@@ -538,11 +627,12 @@ namespace GlassDesk
                 using (var b = new SolidBrush(T.SubText))
                     g.DrawString(Lang.L(empty), Gfx.F(T.FontName, T.Sf(12.5f), FontStyle.Regular), b, c, Gfx.Center);
             }
-            var label = StyledFont(FenceOption.IconFont, FenceOption.IconSize, 12, FontStyle.Regular);
+            var label = IsLoose ? LooseLabelFont : StyledFont(FenceOption.IconFont, FenceOption.IconSize, 12, FontStyle.Regular);
             float lineHeight = (float)Math.Ceiling(label.GetHeight(g));
             int iconSize = ImageSize, tileWidth = TileW, tileHeight = TileH, cols = Cols;
-            bool iconsOnly = IconsOnly, iconShadow = Style.Enabled(FenceOption.IconShadow, T.Dark);
-            Color iconInk = Style.Ink(FenceOption.IconColor, T.Text);
+            int imageTopInset = ImageTopInset;
+            bool iconsOnly = IconsOnly, iconShadow = IsLoose || Style.Enabled(FenceOption.IconShadow, T.Dark);
+            Color iconInk = IsLoose ? Color.White : Style.Ink(FenceOption.IconColor, T.Text);
             bool arrows = Style.Enabled(FenceOption.ShortcutArrow), shields = Style.Enabled(FenceOption.Shield, true);
             int first = Math.Max(0, scroll / tileHeight) * cols;
             int end = Math.Min(Tiles.Count, ((scroll + c.Height) / tileHeight + 1) * cols);
@@ -551,13 +641,25 @@ namespace GlassDesk
                 var r = new Rectangle(c.X + i % cols * tileWidth, c.Y + i / cols * tileHeight - scroll, tileWidth, tileHeight);
                 if (r.Bottom < c.Top || r.Top > c.Bottom) continue;
                 var tile = new RectangleF(r.X + 2, r.Y + 2, r.Width - 4, r.Height - 4);
-                if (i == dropTile)
+                var ir = new Rectangle(r.X + (r.Width - iconSize) / 2, r.Y + imageTopInset, iconSize, iconSize);
+                Rectangle desktopLabel = Rectangle.Empty;
+                if (IsLoose)
+                {
+                    LooseItemBounds(out ir, out desktopLabel);
+                    bool selected = App.SelectedLooseIcon == this;
+                    if (selected || i == hover)
+                    {
+                        var tint = Color.FromArgb(selected ? 196 : 88, 32, 32, 32);
+                        Gfx.FillRound(g, tint, Rectangle.Inflate(ir, T.S(3), T.S(3)), T.Sf(4));
+                        Gfx.FillRound(g, tint, desktopLabel, T.Sf(4));
+                    }
+                }
+                else if (i == dropTile)
                 {
                     Gfx.FillRound(g, Gfx.WithAlpha(T.Accent, 80), tile, T.Sf(10));
                     using (var p = Gfx.Round(tile, T.Sf(10))) using (var pen = new Pen(T.Accent, T.Sf(2))) g.DrawPath(pen, p);
                 }
                 else if (i == hover) Gfx.FillRound(g, Gfx.WithAlpha(T.Text, T.Dark ? 25 : 19), tile, T.Sf(10));
-                var ir = new Rectangle(r.X + (r.Width - iconSize) / 2, r.Y + (iconsOnly ? (tileHeight - iconSize) / 2 : T.S(6)), iconSize, iconSize);
                 DesktopItem item = Tiles[i];
                 var stack = item as StackItem;
                 bool inStack = stack == null && !item.IsDir && !item.IsRecycleBin && expandedGroups.Contains(item.Ext);
@@ -571,7 +673,7 @@ namespace GlassDesk
                 }
                 if (iconsOnly) continue;
                 int labelTop = ir.Bottom + T.S(4);
-                var lr = new RectangleF(r.X + T.S(5), labelTop, r.Width - T.S(10),
+                var lr = IsLoose ? desktopLabel : new RectangleF(r.X + T.S(5), labelTop, r.Width - T.S(10),
                     Math.Min(2 * lineHeight, Math.Min(r.Bottom, c.Bottom) - labelTop));
                 if (labelTop < c.Top || lr.Height < lineHeight) continue;
                 DrawStyledText(g, item.Name, label, lr, fileLabelFormat, iconInk, iconShadow);
@@ -658,7 +760,17 @@ namespace GlassDesk
             if (image == null) { Design.FileIcon(g, area, item, T); return; }
             float scale = Math.Min(area.Width / image.Width, area.Height / image.Height);
             float width = image.Width * scale, height = image.Height * scale;
-            g.DrawImage(image, new RectangleF(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+            var bounds = Rectangle.Round(new RectangleF(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+            if (bounds.Width < 1 || bounds.Height < 1) return;
+            g.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, iconSampling);
+        }
+
+        static readonly ImageAttributes iconSampling = CreateIconSampling();
+        static ImageAttributes CreateIconSampling()
+        {
+            var attributes = new ImageAttributes();
+            attributes.SetWrapMode(WrapMode.TileFlipXY);
+            return attributes;
         }
 
         // ================================================================ mouse
@@ -666,13 +778,13 @@ namespace GlassDesk
         {
             if (p.X >= 0) Peek();
             int h = HitItem(p);
-            bool ht = TitleBar.Contains(p);
+            bool ht = !IsLoose && TitleBar.Contains(p);
             if (h != hover || ht != hoverTitle) { hover = h; hoverTitle = ht; Redraw(); }
         }
 
         protected override void OnWheel(int delta)
         {
-            if (Collapsed || IsText) return;
+            if (IsLoose || Collapsed || IsText) return;
             int old = scroll;
             scroll -= Math.Sign(delta) * TileH / 2;
             ClampScroll();
@@ -689,7 +801,7 @@ namespace GlassDesk
 
         protected override bool OnControlWheel(int delta)
         {
-            if (Collapsed || IsText || delta == 0) return true;
+            if (IsLoose || Collapsed || IsText || delta == 0) return true;
             float current = TargetZoom;
             float next = Math.Max(Settings.MinFenceZoom, Math.Min(Settings.MaxFenceZoom, current + 0.08f * delta / WheelDelta));
             if (next == current) return true;
@@ -712,15 +824,34 @@ namespace GlassDesk
 
         protected override void OnResized() { ClampScroll(); }
 
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (IsLoose && !Visible && App.SelectedLooseIcon == this) App.SelectLooseIcon(null);
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             pressItem = null;
-            if (AllowDrop && e.Button == MouseButtons.Left && Content.Contains(e.Location) && !InGrip(e.Location))
+            if (IsLoose && (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right) && HitItem(e.Location) >= 0)
+                App.SelectLooseIcon(this);
+            if ((AllowDrop || IsLoose) && e.Button == MouseButtons.Left && Content.Contains(e.Location) && !InGrip(e.Location))
             {
                 int i = HitItem(e.Location);
-                if (i >= 0 && !Tiles[i].IsRecycleBin && !(Tiles[i] is StackItem)) { pressItem = Tiles[i]; pressPt = e.Location; }
+                if (i >= 0 && !Tiles[i].IsRecycleBin && !(Tiles[i] is StackItem))
+                {
+                    pressItem = Tiles[i];
+                    pressPt = e.Location;
+                    Capture = true;
+                }
             }
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture) pressItem = null;
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -731,6 +862,7 @@ namespace GlassDesk
                 if (Math.Abs(e.X - pressPt.X) > ds.Width || Math.Abs(e.Y - pressPt.Y) > ds.Height)
                 {
                     var it = pressItem; pressItem = null;
+                    Capture = false;
                     StartDrag(it);
                     return;
                 }
@@ -752,11 +884,47 @@ namespace GlassDesk
             data.SetFileDropList(files);
             data.SetData(ItemFormat, it.Path);
             hover = -1; Redraw();
-            try { DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link); }
+            desktopDrop = null;
+            try
+            {
+                App.SetFileDragActive(true);
+                DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            }
             catch (Exception ex) { Program.Log(ex); }
+            finally { App.SetFileDragActive(false); }
             // if OLE swallowed the button-up, there is no click to suppress
             suppressClick = (Control.MouseButtons & MouseButtons.Left) != 0;
-            App.RescanSoon();
+            if (desktopDrop.HasValue)
+            {
+                Point point = desktopDrop.Value;
+                desktopDrop = null;
+                App.Safe("desktop drop", delegate { App.DropOnDesktop(Handle, it.Path, point, copyToDesktop); });
+            }
+            else App.RescanSoon();
+        }
+
+        bool OnDesktop(Point point)
+        {
+            return App.FileDragActive && Cfg.ShowFences && DesktopDoubleClick.OnDesktop(point);
+        }
+
+        protected override void OnQueryContinueDrag(QueryContinueDragEventArgs e)
+        {
+            base.OnQueryContinueDrag(e);
+            Point point = Cursor.Position;
+            if (e.Action != DragAction.Drop || e.EscapePressed || !OnDesktop(point)) return;
+            desktopDrop = point;
+            copyToDesktop = (e.KeyState & 8) != 0;
+            // End OLE first so Explorer won't handle the same file drop.
+            e.Action = DragAction.Cancel;
+        }
+
+        protected override void OnGiveFeedback(GiveFeedbackEventArgs e)
+        {
+            base.OnGiveFeedback(e);
+            if (e.Effect != DragDropEffects.None || !OnDesktop(Cursor.Position)) return;
+            e.UseDefaultCursors = false;
+            Cursor.Current = Cursors.Arrow;
         }
 
         protected override void OnClickAt(Point p, MouseButtons b)
@@ -772,10 +940,10 @@ namespace GlassDesk
             if (b == MouseButtons.Right)
             {
                 if (i >= 0 && Tiles[i] is StackItem) ShowStackMenu((StackItem)Tiles[i]);
-                else if (i >= 0) ShowItemMenu(Tiles[i]); else ShowFenceMenu();
+                else if (i >= 0) ShowItemMenu(Tiles[i]); else if (!IsLoose) ShowFenceMenu();
             }
             else if (b == MouseButtons.Left && i >= 0 && Tiles[i] is StackItem) ToggleStack((StackItem)Tiles[i]);
-            else if (b == MouseButtons.Left && i >= 0 && Cfg.SingleClickOpen) Open(Tiles[i]);
+            else if (b == MouseButtons.Left && i >= 0 && OpensOnSingleClick) Open(Tiles[i]);
         }
 
         protected override void OnDoubleClickAt(Point p)
@@ -788,7 +956,9 @@ namespace GlassDesk
             }
             if (IsText && !Collapsed) { EditText(); return; }
             int i = HitItem(p);
-            if (i >= 0 && !Cfg.SingleClickOpen && !(Tiles[i] is StackItem)) Open(Tiles[i]);
+            if (i < 0 || Tiles[i] is StackItem) return;
+            if (!OpensOnSingleClick) Open(Tiles[i]);
+            else if (IsLoose) suppressClick = true;
         }
 
         void ShowStackMenu(StackItem st)
@@ -874,7 +1044,6 @@ namespace GlassDesk
                 if (!Items.Exists(x => Organizer.SamePath(x.Path, s))) anyNew = true;
             }
             if (allOnDesktop) return anyNew ? DropAct.Pin : DropAct.None;
-            dest = Organizer.UserDesktop;
             return DropAct.ToDesktopAndPin;
         }
 
@@ -935,14 +1104,18 @@ namespace GlassDesk
                 {
                     case DropAct.Pin:
                         foreach (string s in paths) App.Pin(s, Id);
-                        Cfg.Save(); App.Rebuild();
+                        Cfg.Save(); App.Rebuild(true);
                         break;
                     case DropAct.ToDesktopAndPin:
-                        if (Native.ShellTransfer(Handle, paths, dest, copy))
+                        bool changed = false;
+                        foreach (string path in paths)
                         {
-                            foreach (string s in paths) App.Pin(Path.Combine(dest, Path.GetFileName(s.TrimEnd('\\'))), Id);
-                            Cfg.Save();
+                            string desktopPath = App.TransferToDesktop(Handle, path, copy);
+                            if (desktopPath == null) continue;
+                            App.Pin(desktopPath, Id);
+                            changed = true;
                         }
+                        if (changed) Cfg.Save();
                         App.RescanSoon();
                         break;
                     case DropAct.ToFolder:
@@ -973,43 +1146,18 @@ namespace GlassDesk
         // ================================================================ menus
         void ShowItemMenu(DesktopItem it)
         {
-            var m = App.NewMenu();
-            m.Items.Add(Lang.L("Open"), null, delegate { Open(it); });
-            if (IsRecent) { m.Show(Cursor.Position); return; }
-            if (it.IsRecycleBin)
+            string path = it.IsRecycleBin ? "::{645FF040-5081-101B-9F08-00AA002F954E}" : it.Path;
+            try
             {
-                m.Items.Add(Lang.L("Empty Recycle Bin"), null, delegate { Native.EmptyRecycleBin(Handle); App.RescanSoon(); });
+                using (var menu = new ShellItemMenu(Handle, path))
+                    if (menu.ShowAt(Cursor.Position)) App.RescanSoon();
             }
-            else
+            catch (Exception ex)
             {
-                m.Items.Add(Lang.L("Show in File Explorer"), null, delegate { try { Process.Start("explorer.exe", "/select,\"" + it.Path + "\""); } catch { } });
-                m.Items.Add(Lang.L("Copy path"), null, delegate { try { Clipboard.SetText(it.Path); } catch { } });
+                Program.Log(ex);
+                MessageBox.Show(this, "无法打开 Windows 右键菜单。", App.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                App.RescanSoon();
             }
-
-            // move to another fence
-            var move = new ToolStripMenuItem(Lang.L("Move to fence"));
-            foreach (var f in App.DesktopFences())
-            {
-                if (f == this) continue;
-                var target = f;
-                move.DropDownItems.Add(target.Caption, null, delegate { App.MoveToFence(it.Path, target); });
-            }
-            if (move.DropDownItems.Count > 0) move.DropDownItems.Add(new ToolStripSeparator());
-            move.DropDownItems.Add(Lang.L("New fence…"), null, delegate { var nf = App.NewFence(); if (nf != null) App.MoveToFence(it.Path, nf); });
-            m.Items.Add(move);
-            if (Cfg.Pins.ContainsKey(it.Path))
-            {
-                string home = Organizer.CategoryName(Organizer.CategoryOf(it));
-                m.Items.Add(Lang.L("Back to ") + home, null, delegate { App.Unpin(it.Path); Cfg.Save(); App.Rebuild(); });
-            }
-
-            if (!it.IsRecycleBin)
-            {
-                m.Items.Add(new ToolStripSeparator());
-                m.Items.Add(Lang.L("Delete (Recycle Bin)"), null, delegate { RecycleWithConfirm(new[] { it.Path }); });
-                m.Items.Add(Lang.L("Properties"), null, delegate { Native.ShowProperties(it.Path); });
-            }
-            m.Show(Cursor.Position);
         }
 
         protected override int AnimTop { get { return Panel.Y + TitleH; } }

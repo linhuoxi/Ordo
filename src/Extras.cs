@@ -79,16 +79,16 @@ namespace GlassDesk
 
         public static void Export(App app)
         {
-            app.Settings.Save();
-            using (var d = new SaveFileDialog { Title = "Save your Ordo layout", Filter = "Ordo layout (*.glassdesk)|*.glassdesk", FileName = "My Ordo " + DateTime.Now.ToString("yyyy-MM-dd") + ".glassdesk" })
+            using (var d = new SaveFileDialog { Title = "备份 Ordo 桌面布局", Filter = "Ordo 布局 (*.glassdesk)|*.glassdesk", FileName = "Ordo 桌面布局 " + DateTime.Now.ToString("yyyy-MM-dd") + ".glassdesk" })
             {
                 if (d.ShowDialog() != DialogResult.OK) return;
                 try
                 {
+                    app.Settings.Save(true);
                     File.WriteAllText(d.FileName, Header + " " + App.Version + " · " + DateTime.Now.ToString("s") + "\r\n" + File.ReadAllText(SettingsFile), System.Text.Encoding.UTF8);
-                    MessageBox.Show("Saved. Open this file in Ordo on any PC (Settings > About > Import) to get the same fences, rules, widgets and look.", App.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("已备份桌面布局、整理规则和外观设置。", App.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
-                catch (Exception ex) { MessageBox.Show("Couldn't save the file (" + ex.Message + ").", App.ProductName); }
+                catch (Exception ex) { MessageBox.Show("无法保存备份。\n" + ex.Message, App.ProductName); }
             }
         }
 

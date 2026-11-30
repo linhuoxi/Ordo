@@ -36,7 +36,7 @@ namespace GlassDesk
             ShowInTaskbar = true;
             Build();
             Load += delegate { Native.ThemeTitleBar(Handle, P.Dark, P.Side, P.Text); Native.SetRoundCorners(Handle); };
-            FormClosed += delegate { Gfx.ClearFonts(); if (app.Settings.TrimMemory) Native.TrimMemory(); };
+            FormClosed += delegate { Gfx.ClearFonts(); };
         }
 
         public int CurrentPage { get { return page; } }
@@ -230,14 +230,6 @@ namespace GlassDesk
         }
 
         // ------------------------------------------------------------ pages
-        void SetLanguage(string code)
-        {
-            S.Language = code; S.Save();
-            Lang.Init(code);
-            app.ReloadSettings();      // new fonts and texts everywhere
-            Build();
-        }
-
         void PageGeneral()
         {
             Heading("General");
@@ -253,16 +245,6 @@ namespace GlassDesk
                 app.ApplySettings();
             };
             Row(Lang.L("Appearance"), "", theme);
-            Section(Lang.L("Language"));
-            var codes = new List<string> { "auto" };
-            var names = new List<string> { Lang.L("Auto") };
-            foreach (var language in Lang.Languages) { codes.Add(language[0]); names.Add(language[1]); }
-            var languages = ChoiceRow("Language", names.ToArray(), Math.Max(0, codes.IndexOf(S.Language)));
-            languages.SelectionChanged += delegate
-            {
-                string code = codes[languages.SelectedIndex];
-                BeginInvoke(new Action(delegate { SetLanguage(code); }));
-            };
             Section(Lang.L("Startup"));
             var menuToggle = new ToggleSwitch(P, k);
             try { menuToggle.SetSilently(DesktopMenu.Enabled); }

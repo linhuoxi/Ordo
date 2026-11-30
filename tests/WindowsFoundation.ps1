@@ -17,6 +17,36 @@ $legacyCommand = '"' + $legacyExe + '" --settings'
 Assert ($menuMatch.Invoke($null, [object[]]@($legacyCommand, $exe.PSObject.BaseObject))) 'Existing desktop menu command did not match'
 $otherCommand = '"C:\Other\GlassDesk.exe" --settings'
 Assert (!$menuMatch.Invoke($null, [object[]]@($otherCommand, $exe.PSObject.BaseObject))) 'Desktop menu migration matched an unrelated installation'
+$menuType = $assembly.GetType('GlassDesk.DesktopMenu')
+$menuPath = 'Software\OrdoTest-' + [Guid]::NewGuid().ToString('N')
+$menuKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($menuPath)
+try {
+    $menuKey.SetValue('', 'previous menu')
+    $menuKey.SetValue('ExtendedSubCommandsKey', 'previous cascade')
+    $menuKey.CreateSubKey('command').Dispose()
+    $menuKey.CreateSubKey('ExtendedSubCommandsKey\Shell\06Settings\command').Dispose()
+    $menuType.GetMethod('Register', $flags).Invoke($null, [object[]]@($menuKey, $exe.PSObject.BaseObject))
+    Assert ($null -eq $menuKey.GetValue('')) 'The cascade kept a single-command label.'
+    Assert ($null -eq $menuKey.OpenSubKey('command')) 'The previous single desktop command was not removed.'
+    Assert ($null -eq $menuKey.OpenSubKey('ExtendedSubCommandsKey')) 'The previous invisible submenu was not removed.'
+    Assert ($null -eq $menuKey.GetValue('ExtendedSubCommandsKey')) 'The previous cascade pointer was not removed.'
+    Assert ($menuKey.GetValue('SubCommands') -ceq '' -and $menuKey.GetValueKind('SubCommands') -eq [Microsoft.Win32.RegistryValueKind]::String) 'Explorer was not told to populate the nested Shell verbs.'
+    $children = $menuKey.OpenSubKey('Shell')
+    try {
+        $names = @($children.GetSubKeyNames() | Sort-Object)
+        Assert (($names -join ',') -ceq '00NewFence,01NewMappedFence,02Recent,03NewTextFence,04Backup,05Organize,06Settings,07Exit') 'The desktop cascade is missing a command or the order changed.'
+        foreach ($name in $names) {
+            $command = $children.OpenSubKey("$name\command")
+            try {
+                $expected = '"' + $exe + '" --desktop-action ' + $name.Substring(2)
+                Assert ($command.GetValue('') -ceq $expected) "Unexpected desktop command for $name."
+            } finally { $command.Dispose() }
+        }
+    } finally { $children.Dispose() }
+} finally {
+    $menuKey.Dispose()
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($menuPath, $false)
+}
 $sample = Get-ChildItem -LiteralPath (Join-Path $repo 'examples') -Filter '*.json' | Select-Object -First 1
 $stream = $sample.OpenRead()
 try { $template = $reader.Invoke($null, @($stream)) } finally { $stream.Dispose() }
@@ -28,20 +58,29 @@ foreach ($invalid in @('{}','{"version":2,"kind":"fence","title":"test","masks":
     try { $null = $reader.Invoke($null, @($stream)) } catch { $rejected = $true } finally { $stream.Dispose() }
     Assert $rejected 'Invalid template was accepted'
 }
-foreach ($name in 'zh.txt','ru.txt','es.txt') {
-    Assert ($assembly.GetManifestResourceNames() -contains "GlassDesk.lang.$name") "Missing language $name"
-}
+Assert ((@($assembly.GetManifestResourceNames() -like 'GlassDesk.lang.*') -join ',') -ceq 'GlassDesk.lang.zh.txt') 'The build should embed only Simplified Chinese.'
 $folder = Join-Path ([IO.Path]::GetTempPath()) ('GlassDesk-check-' + [guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($folder)
 $path = Join-Path $folder 'settings.ini'
-$oldLang = $env:GLASSDESK_PREVIEW_LANG
 try {
-    $env:GLASSDESK_PREVIEW_LANG = 'zh'
     $cfg = $load.Invoke($null, [object[]]@($path.PSObject.BaseObject))
     Assert (!$cfg.ShowFences -and !$cfg.ShowClock -and !$cfg.ShowNotes -and !$cfg.ShowWeather -and !$cfg.HideDesktopIcons) 'Unexpected first-run settings'
     $appType = $assembly.GetType('GlassDesk.App')
     $app = [Activator]::CreateInstance($appType, [object[]]@($true))
     $app.StartPreview($true)
+    $localize = $assembly.GetType('GlassDesk.Lang').GetMethod('L', $flags)
+    Assert ($localize.Invoke($null, @('Organizer')) -match '\p{IsCJKUnifiedIdeographs}') 'The organizer did not use Chinese.'
+    $fileForMenu = Join-Path $folder 'shell-menu.txt'
+    [IO.File]::WriteAllText($fileForMenu, 'Ordo Shell menu test')
+    try {
+        foreach ($itemForMenu in $fileForMenu, $folder, '::{645FF040-5081-101B-9F08-00AA002F954E}') {
+            $shellMenu = [Activator]::CreateInstance($assembly.GetType('GlassDesk.ShellItemMenu'), [object[]]@([IntPtr]::Zero, $itemForMenu.PSObject.BaseObject))
+            try {
+                $count = $shellMenu.GetType().GetProperty('CommandCount', [Reflection.BindingFlags]'Instance,NonPublic').GetValue($shellMenu, $null)
+                Assert ($count -gt 0) 'Windows did not provide a native item menu.'
+            } finally { $shellMenu.Dispose() }
+        }
+    } finally { [IO.File]::Delete($fileForMenu) }
     $app.Settings = $cfg
     $create = $appType.GetMethod('CreateCustomFence', [Reflection.BindingFlags]'Instance,NonPublic')
     $null = $create.Invoke($app, [object[]]@($template.Title,$template.Masks))
@@ -69,6 +108,44 @@ try {
     $app.Unpin($screenshotPath)
     $app.Rebuild()
     Assert ($fence.Items.Count -eq 1) 'Removing the manual assignment did not restore rule-based grouping'
+    $dropOnDesktop = $appType.GetMethod('DropOnDesktop', [Reflection.BindingFlags]'Instance,NonPublic')
+    $dropPoint = [Drawing.Point]::new(650, 410)
+    $dropOnDesktop.Invoke($app, @([IntPtr]::Zero, $screenshotPath, $dropPoint, $false))
+    $loose = $app.Windows | Where-Object { $_.Id -like 'loose.*' } | Select-Object -First 1
+    Assert ($null -ne $loose -and $loose.Items.Count -eq 1 -and $loose.Items[0].Path -eq $screenshotPath -and $fence.Items.Count -eq 0) 'Desktop drop did not preserve the file outside its box.'
+    $savedDrop = $load.Invoke($null,[object[]]@($path.PSObject.BaseObject))
+    Assert ($savedDrop.Pins[$screenshotPath] -eq 'desktop.loose' -and $savedDrop.Positions[$loose.Id].Contains($dropPoint)) 'Desktop drop position was not saved.'
+    $instance = [Reflection.BindingFlags]'Instance,NonPublic'
+    $panel = $loose.GetType().BaseType.GetField('Panel', $instance).GetValue($loose)
+    $iconPoint = [Drawing.Point]::new(($panel.Left + $panel.Width / 2), ($panel.Top + 23))
+    $labelPoint = [Drawing.Point]::new($iconPoint.X, ($panel.Top + 53))
+    $blankSide = [Drawing.Point]::new(($panel.Left + 6), $iconPoint.Y)
+    $blankBelow = [Drawing.Point]::new($iconPoint.X, ($panel.Bottom - 2))
+    $hit = $loose.GetType().GetMethod('HitItem', $instance)
+    Assert ($hit.Invoke($loose, @($iconPoint)) -eq 0 -and $hit.Invoke($loose, @($labelPoint)) -eq 0) 'The loose icon or its filename misses clicks.'
+    Assert ($hit.Invoke($loose, @($blankSide)) -eq -1 -and $hit.Invoke($loose, @($blankBelow)) -eq -1) 'Invisible space around a loose icon still reacts to clicks.'
+    $areas = [Collections.Generic.List[Drawing.Rectangle]]::new()
+    $loose.GetType().GetMethod('CollectInputAreas', $instance).Invoke($loose, (,$areas))
+    Assert (@($areas | Where-Object { $_.Contains($iconPoint) }).Count -eq 1 -and
+        @($areas | Where-Object { $_.Contains($labelPoint) }).Count -eq 1 -and
+        @($areas | Where-Object { $_.Contains($blankSide) -or $_.Contains($blankBelow) }).Count -eq 0) 'The input window does not share the loose icon hit area.'
+    $loose.Show()
+    $mouseDown = [Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left, 1, $iconPoint.X, $iconPoint.Y, 0)
+    $loose.GetType().GetMethod('OnMouseDown', $instance).Invoke($loose, @($mouseDown))
+    $selection = $appType.GetProperty('SelectedLooseIcon', $instance)
+    Assert ($selection.GetValue($app, $null) -eq $loose) 'Single click did not select the loose icon.'
+    $loose.Capture = $false
+    $loose.Hide()
+    Assert ($null -eq $selection.GetValue($app, $null)) 'A hidden loose icon retained desktop selection.'
+    $previewAgain = $app.MakeOrganize()
+    try {
+        $selectedAgain = $previewAgain.GetType().GetField('on','Instance,NonPublic').GetValue($previewAgain)
+        Assert ($null -eq ($selectedAgain | Where-Object Path -eq $screenshotPath | Select-Object -First 1)) 'The organizer reselected a file explicitly left on the desktop.'
+    } finally { $previewAgain.Dispose() }
+    $app.Pin($screenshotPath, $fence.Id)
+    $app.Rebuild()
+    Assert ($loose.IsDisposed -and $fence.Items.Count -eq 1) 'Dropping back into a box left a separate desktop icon.'
+    $app.Unpin($screenshotPath)
     $null = $cfg.LockedPanels.Add($fence.Id)
     Assert $fence.LayoutLocked 'Individual fence lock was ignored'
     $theme = $app.Theme
@@ -247,7 +324,6 @@ try {
     $app.Dispose()
     'PASS: rules, desktop restore, recent and text fences, menu order, transparency, mapping and persistence.'
 } finally {
-    $env:GLASSDESK_PREVIEW_LANG = $oldLang
     [IO.File]::Delete($path)
     [IO.File]::Delete($path + '.tmp')
     [IO.Directory]::Delete($folder)

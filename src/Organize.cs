@@ -40,6 +40,15 @@ namespace GlassDesk
 
         void Hit(RectangleF r, Action a) { hits.Add(new KeyValuePair<RectangleF, Action>(r, a)); }
 
+        int HitIndex(Point point)
+        {
+            var body = Body;
+            bool inBody = body.Contains(point);
+            for (int i = hits.Count - 1; i >= 0; i--)
+                if (hits[i].Key.Contains(point) && inBody == hits[i].Key.IntersectsWith(body)) return i;
+            return -1;
+        }
+
         protected override void PaintAll(Graphics g)
         {
             hits.Clear();
@@ -94,7 +103,8 @@ namespace GlassDesk
                     if (hot || isOn) Design.Surface(g, inner, Design.ControlRadius * k, hot ? P.Off : P.Hover, Color.Transparent);
                     int isz = (int)(34 * k);
                     var ir = new Rectangle((int)(t.X + (t.Width - isz) / 2), (int)(t.Y + 10 * k), isz, isz);
-                    var icon = it.Icon;
+                    // Live previews present placeholders while Shell resolves the visible icons.
+                    var icon = IsHandleCreated && app.Invoker != null ? app.FileTileImage(it, this) : it.Icon;
                     if (icon != null)
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -163,9 +173,10 @@ namespace GlassDesk
         {
             base.OnMouseMove(e);
             if (dragging) { Location = new Point(Left + e.X - dragFrom.X, Top + e.Y - dragFrom.Y); return; }
-            mouse = e.Location; Invalidate();
-            bool any = false; foreach (var h in hits) if (h.Key.Contains(e.Location)) any = true;
-            Cursor = any ? Cursors.Hand : Cursors.Default;
+            int old = HitIndex(mouse), next = HitIndex(e.Location);
+            mouse = e.Location;
+            if (old != next) Invalidate();
+            Cursor = next >= 0 ? Cursors.Hand : Cursors.Default;
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -177,14 +188,13 @@ namespace GlassDesk
             base.OnMouseUp(e);
             if (dragging) { dragging = false; Invalidate(); return; }
             if (e.Button != MouseButtons.Left) return;
-            // the last hit added is drawn on top, so look from the end
-            for (int i = hits.Count - 1; i >= 0; i--)
-                if (hits[i].Key.Contains(e.Location) && Body.Contains(e.Location) == hits[i].Key.IntersectsWith(Body)) { hits[i].Value(); return; }
+            int hit = HitIndex(e.Location);
+            if (hit >= 0) hits[hit].Value();
         }
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            scroll = Math.Max(0, Math.Min(Math.Max(0, contentH - Body.Height), scroll - e.Delta * (int)(80 * k) / 120));
-            Invalidate();
+            int next = Math.Max(0, Math.Min(Math.Max(0, contentH - Body.Height), scroll - e.Delta * (int)(80 * k) / 120));
+            if (next != scroll) { scroll = next; Invalidate(); }
         }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); mouse = new Point(-1, -1); Invalidate(); }
         protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Close(); base.OnKeyDown(e); }

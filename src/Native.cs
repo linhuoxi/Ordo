@@ -36,6 +36,7 @@ namespace GlassDesk
         public const int ULW_ALPHA = 2;
         public const byte AC_SRC_OVER = 0, AC_SRC_ALPHA = 1;
 
+        [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr window, int key, byte alpha, int flags);
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
             IntPtr hdcSrc, ref POINT pprSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
@@ -151,16 +152,27 @@ namespace GlassDesk
 
         // ---------- Window placement ----------
         public static readonly IntPtr HWND_BOTTOM = new IntPtr(1), HWND_TOPMOST = new IntPtr(-1), HWND_NOTOPMOST = new IntPtr(-2);
-        public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
+        public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int mode);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint process);
+        public static void PermitForeground(IntPtr window)
+        {
+            uint process;
+            if (GetWindowThreadProcessId(window, out process) != 0) AllowSetForegroundWindow(process);
+        }
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("shell32.dll")] static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+        public static void NotifyShellAssociationsChanged() { SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); }
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
         [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr rgn, uint flags);
@@ -184,6 +196,17 @@ namespace GlassDesk
         {
             if (!IsWindows) return IntPtr.Zero;
             try { return FindWindow("Progman", null); } catch { return IntPtr.Zero; }
+        }
+
+        [DllImport("shell32.dll")] static extern void SHGetSettings(ref uint flags, uint mask);
+
+        internal static bool DesktopUsesSingleClick()
+        {
+            const uint doubleClickInWebView = 0x80, doubleClickFlag = 1u << 5;
+            if (!IsWindows) return false;
+            uint flags = doubleClickFlag;
+            SHGetSettings(ref flags, doubleClickInWebView);
+            return (flags & doubleClickFlag) == 0;
         }
 
         // Windows desktop icons (the SysListView32 inside SHELLDLL_DefView)
@@ -362,7 +385,7 @@ namespace GlassDesk
             if (bm.bmBitsPixel != 32) return Image.FromHbitmap(handle);
             int w = bm.bmWidth, h = Math.Abs(bm.bmHeight);
             var result = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            bool hasAlpha = !thumbnail;
+            bool hasAlpha = false;
             bool copied;
             try
             {
@@ -378,22 +401,38 @@ namespace GlassDesk
                     IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
                     try { copied = dc != IntPtr.Zero && GetDIBits(dc, handle, 0, (uint)h, data.Scan0, ref header, 0) == h; }
                     finally { if (dc != IntPtr.Zero) DeleteDC(dc); }
-                    if (thumbnail && copied)
-                    {
-                        var row = new byte[w * 4];
-                        for (int y = 0; y < h && !hasAlpha; y++)
-                        {
-                            Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
-                            for (int x = 3; x < row.Length && !hasAlpha; x += 4) hasAlpha = row[x] != 0;
-                        }
-                    }
+                    if (copied) hasAlpha = NormalizeShellAlpha(data, w, h);
                 }
                 finally { result.UnlockBits(data); }
                 if (copied && hasAlpha) return result;
             }
             catch { result.Dispose(); throw; }
             result.Dispose();
-            return Image.FromHbitmap(handle);
+            return thumbnail ? Image.FromHbitmap(handle) : null;
+        }
+
+        // GDI can leave RGB under fully transparent pixels or return straight-alpha values.
+        // The layered renderer samples this buffer as premultiplied alpha.
+        internal static bool NormalizeShellAlpha(BitmapData data, int width, int height)
+        {
+            bool hasAlpha = false;
+            var row = new byte[width * 4];
+            for (int y = 0; y < height; y++)
+            {
+                IntPtr pixels = IntPtr.Add(data.Scan0, y * data.Stride);
+                Marshal.Copy(pixels, row, 0, row.Length);
+                bool changed = false;
+                for (int x = 0; x < row.Length; x += 4)
+                {
+                    int alpha = row[x + 3];
+                    hasAlpha |= alpha != 0;
+                    if (row[x] <= alpha && row[x + 1] <= alpha && row[x + 2] <= alpha) continue;
+                    for (int c = 0; c < 3; c++) row[x + c] = (byte)((row[x + c] * alpha + 127) / 255);
+                    changed = true;
+                }
+                if (changed) Marshal.Copy(row, 0, pixels, row.Length);
+            }
+            return hasAlpha;
         }
 
         /// <summary>A crisp icon at the given size, with transparency and without the shortcut-arrow box. Null if Windows can't give one.</summary>
@@ -571,6 +610,16 @@ namespace GlassDesk
         /// <summary>Moves or copies files with the normal Windows progress / conflict UI (undo-able with Ctrl+Z in Explorer).</summary>
         public static bool ShellTransfer(IntPtr owner, string[] paths, string destDir, bool copy)
         {
+            return ShellTransfer(owner, paths, destDir, copy, 0x40 | 0x8 | 0x200); // ALLOWUNDO | RENAMEONCOLLISION | NOCONFIRMMKDIR
+        }
+
+        internal static bool ShellTransferToPath(IntPtr owner, string path, string destination, bool copy)
+        {
+            return ShellTransfer(owner, new[] { path }, destination, copy, 0x40 | 0x1); // ALLOWUNDO | MULTIDESTFILES
+        }
+
+        static bool ShellTransfer(IntPtr owner, string[] paths, string destination, bool copy, ushort flags)
+        {
             try
             {
                 var from = new System.Text.StringBuilder();
@@ -578,8 +627,8 @@ namespace GlassDesk
                 from.Append('\0');
                 var op = new SHFILEOPSTRUCT
                 {
-                    hwnd = owner, wFunc = copy ? 2u : 1u /*FO_COPY : FO_MOVE*/, pFrom = from.ToString(), pTo = destDir + "\0\0",
-                    fFlags = 0x40 | 0x8 | 0x200 /*ALLOWUNDO | RENAMEONCOLLISION | NOCONFIRMMKDIR*/
+                    hwnd = owner, wFunc = copy ? 2u : 1u /*FO_COPY : FO_MOVE*/, pFrom = from.ToString(), pTo = destination + "\0\0",
+                    fFlags = flags
                 };
                 return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted;
             }

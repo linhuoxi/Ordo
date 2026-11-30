@@ -67,7 +67,7 @@ namespace GlassDesk
             Settings = Settings.Load();
             // Earlier local builds displayed both views until the first explicit organization.
             if (!Settings.OrganizerSetupDone && !Settings.HideDesktopIcons) Settings.ShowFences = false;
-            Lang.Init(Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_LANG") ?? Settings.Language);
+            Lang.Init();
             try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) DpiScale = g.DpiX / 96f; } catch { DpiScale = 1f; }
             Theme = Theme.From(Settings, DpiScale);
             AppIcon = MakeIcon();
@@ -88,7 +88,6 @@ namespace GlassDesk
 
             clockTimer = new Timer(); clockTimer.Tick += delegate { ClockTick(); }; ScheduleClock(); clockTimer.Start();
             statsTimer = new Timer(); statsTimer.Tick += delegate { StatsTick(); }; statsTimer.Interval = Settings.LowPower ? 5000 : 2000; statsTimer.Start();
-            if (!Preview) WatchRecycleBin();
             trimTimer = new Timer { Interval = 15000 }; trimTimer.Tick += delegate { trimTimer.Interval = 300000; if (Settings.TrimMemory && !hiddenByUser) Native.TrimMemory(); }; trimTimer.Start();
             rescanTimer = new Timer { Interval = 250 }; rescanTimer.Tick += delegate { rescanTimer.Stop(); Rebuild(true); };
             lastDay = Now.Date;
@@ -261,6 +260,7 @@ namespace GlassDesk
         }
 
         public const string UnsortedId = "cust.unsorted";
+        internal const string LooseDesktopId = "desktop.loose";
         const string RecentFenceId = "recent";
 
         OrganizeForm organizeWindow;
@@ -324,7 +324,8 @@ namespace GlassDesk
                 if (item.IsRecycleBin) continue;
                 string id = Destination(item, targets, true), pin;
                 byId[id].Items.Add(item);
-                if (id != UnsortedId && !(Settings.Pins.TryGetValue(item.Path, out pin) && pin == UnsortedId)) ticked.Add(item);
+                if (id != UnsortedId && !(Settings.Pins.TryGetValue(item.Path, out pin) &&
+                    (pin == UnsortedId || pin == LooseDesktopId))) ticked.Add(item);
             }
             foreach (var group in byId.Values) if (group.Items.Count > 0) groups.Add(group);
             groups.Sort((a,b) => b.Items.Count.CompareTo(a.Items.Count));
@@ -340,9 +341,13 @@ namespace GlassDesk
             foreach (var item in sorted)
             {
                 string pin;
-                if (pins.TryGetValue(item.Path, out pin) && pin == UnsortedId) pins.Remove(item.Path);
+                if (pins.TryGetValue(item.Path, out pin) && (pin == UnsortedId || pin == LooseDesktopId)) pins.Remove(item.Path);
             }
-            foreach (var item in unsorted) pins[item.Path] = UnsortedId;
+            foreach (var item in unsorted)
+            {
+                string pin;
+                if (!pins.TryGetValue(item.Path, out pin) || pin != LooseDesktopId) pins[item.Path] = UnsortedId;
+            }
             var fileTabs = new List<string>();
             if (!Settings.OrganizerSetupDone)
             {
@@ -458,12 +463,32 @@ namespace GlassDesk
             rescanTimer.Stop(); rescanTimer.Start();
         }
 
+        internal bool FileDragActive { get; private set; }
+        internal FenceWindow SelectedLooseIcon { get; private set; }
+
+        internal void SelectLooseIcon(FenceWindow icon)
+        {
+            var previous = SelectedLooseIcon;
+            if (previous == icon) return;
+            SelectedLooseIcon = icon;
+            if (previous != null) previous.Redraw();
+            if (icon != null) icon.Redraw();
+            if (dblClick != null) dblClick.UpdateMonitoring();
+        }
+
+        internal void SetFileDragActive(bool active)
+        {
+            FileDragActive = active;
+            foreach (var fence in fences.Values)
+                if (fence.Visible && fence.AllowDrop) fence.RefreshInputRegion();
+        }
+
         public void Rebuild()
         {
             Rebuild(false);
         }
 
-        void Rebuild(bool filesOnly)
+        internal void Rebuild(bool filesOnly)
         {
             var changed = filesOnly ? new HashSet<GlassWindow>() : null;
             Action<FenceWindow, List<DesktopItem>> update = delegate(FenceWindow fence, List<DesktopItem> items)
@@ -486,6 +511,7 @@ namespace GlassDesk
             // 3. put each item where you dragged it, otherwise in its category
             var targets = new HashSet<string>(holders.Keys);
             targets.Add(UnsortedId);
+            targets.Add(LooseDesktopId);
             foreach (var it in all)
             {
                 string destination = Destination(it, targets, false);
@@ -518,6 +544,15 @@ namespace GlassDesk
                 keep.Add(UnsortedId);
                 update(GetFence(UnsortedId, UnsortedId, Lang.L("Unsorted"), FenceKind.Custom), unsortedItems);
             }
+            List<DesktopItem> looseItems;
+            if (holders.TryGetValue(LooseDesktopId, out looseItems))
+                foreach (var item in looseItems)
+                {
+                    if (!Settings.HideDesktopIcons) { item.Dispose(); continue; }
+                    string id = LooseIconId(item.Path);
+                    keep.Add(id);
+                    update(GetFence(id, item.Path, item.Name, FenceKind.LooseIcon), new List<DesktopItem> { item });
+                }
             foreach (string folder in Settings.FolderFences)
             {
                 string id = "fold." + Organizer.Hash(folder);
@@ -549,8 +584,13 @@ namespace GlassDesk
             weather.Wanted = Settings.ShowWeather; todo.Wanted = Settings.ShowTodo; photos.Wanted = Settings.ShowPhotos;
             countdown.Wanted = Settings.ShowCountdown; quote.Wanted = Settings.ShowQuote; github.Wanted = Settings.ShowGitHub; network.Wanted = Settings.ShowNetwork; focus.Wanted = Settings.ShowFocus; music.Wanted = Settings.ShowMusic; day.Wanted = Settings.ShowDay; clip.Wanted = Settings.ShowClip; quick.Wanted = Settings.ShowQuick; game.Wanted = Settings.ShowGame;
             ApplyGroups(changed);
-            if (!preview) UpdateWatchers();
+            if (!preview)
+            {
+                UpdateWatchers();
+                if (!Settings.ShowFences) StopWatchingRecycleBin();
+            }
             PlaceAll(changed);
+            if (!preview && binWatchers == null) CheckRecycleBin();
         }
 
         FenceWindow GetFence(string id, string key, string caption, FenceKind kind)
@@ -577,7 +617,8 @@ namespace GlassDesk
 
         public List<FenceWindow> AllFences()
         {
-            var list = new List<FenceWindow>(fences.Values);
+            var list = new List<FenceWindow>();
+            foreach (var fence in fences.Values) if (fence.Kind != FenceKind.LooseIcon) list.Add(fence);
             list.Sort((a, b) => string.Compare(Lang.L(a.Caption), Lang.L(b.Caption), StringComparison.CurrentCultureIgnoreCase));
             return list;
         }
@@ -590,6 +631,45 @@ namespace GlassDesk
 
         public void Unpin(string path) { Settings.Pins.Remove(path); }
 
+        static string LooseIconId(string path) { return "loose." + Organizer.Hash(path); }
+
+        internal string TransferToDesktop(IntPtr owner, string path, bool copy)
+        {
+            if (Organizer.IsOnDesktop(path)) return path;
+            string desktop = Organizer.UserDesktop;
+            string name = Path.GetFileName(path);
+            string destination = Path.Combine(desktop, name);
+            string extension = Directory.Exists(path) ? "" : Path.GetExtension(name);
+            string stem = name.Substring(0, name.Length - extension.Length);
+            for (int number = 2; File.Exists(destination) || Directory.Exists(destination); number++)
+                destination = Path.Combine(desktop, stem + " (" + number + ")" + extension);
+            return Native.ShellTransferToPath(owner, path, destination, copy) ? destination : null;
+        }
+
+        internal void DropOnDesktop(IntPtr owner, string path, Point point, bool copy)
+        {
+            if (!preview) path = TransferToDesktop(owner, path, copy);
+            if (path == null) return;
+            string id = LooseIconId(path);
+            Size size = FenceWindow.LooseIconSize(Theme);
+            Rectangle bounds = new Rectangle(point.X - size.Width / 2, point.Y - Theme.S(24), size.Width, size.Height);
+            string oldPin;
+            Rectangle oldPosition;
+            bool hadPin = Settings.Pins.TryGetValue(path, out oldPin);
+            bool hadPosition = Settings.Positions.TryGetValue(id, out oldPosition);
+            Settings.Positions[id] = preview ? bounds : KeepOnScreen(bounds);
+            Pin(path, LooseDesktopId);
+            try { Settings.Save(true); }
+            catch
+            {
+                if (hadPin) Pin(path, oldPin); else Unpin(path);
+                if (hadPosition) Settings.Positions[id] = oldPosition; else Settings.Positions.Remove(id);
+                RescanSoon();
+                throw;
+            }
+            Rebuild(true);
+        }
+
         /// <summary>Moves an item into a fence (from the right-click menu).</summary>
         public void MoveToFence(string path, FenceWindow target)
         {
@@ -599,10 +679,10 @@ namespace GlassDesk
                 Pin(path, target.Id); Settings.Save(); Rebuild();
                 return;
             }
-            string desk = Organizer.UserDesktop;
-            if (Native.ShellTransfer(IntPtr.Zero, new[] { path }, desk, false))
+            string destination = TransferToDesktop(IntPtr.Zero, path, false);
+            if (destination != null)
             {
-                Pin(Path.Combine(desk, Path.GetFileName(path.TrimEnd('\\'))), target.Id);
+                Pin(destination, target.Id);
                 Settings.Save();
             }
             RescanSoon();
@@ -739,7 +819,7 @@ namespace GlassDesk
 
         void UpdateWatchers()
         {
-            var folders = new List<string>(Organizer.DesktopFolders());
+            var folders = Settings.ShowFences ? new List<string>(Organizer.DesktopFolders()) : new List<string>();
             foreach (string f in Settings.FolderFences) if (Directory.Exists(f)) folders.Add(f);
             string recent = Settings.ShowRecentFence ? RecentFolder : "";
             if (Directory.Exists(recent)) folders.Add(recent);
@@ -983,6 +1063,21 @@ namespace GlassDesk
         }
 
         public void ShowSettings() { ShowSettings(-1); }
+
+        internal void RunDesktopAction(DesktopAction action)
+        {
+            switch (action)
+            {
+                case DesktopAction.NewFence: NewFence(); break;
+                case DesktopAction.NewMappedFence: ChooseMappedFence(null); break;
+                case DesktopAction.Recent: SetRecentFence(true); break;
+                case DesktopAction.NewTextFence: CreateTextFence().EditText(); break;
+                case DesktopAction.Backup: Backup.Export(this); break;
+                case DesktopAction.Organize: ShowOrganize(); break;
+                case DesktopAction.Settings: ShowSettings(); break;
+                case DesktopAction.Exit: Exit(); break;
+            }
+        }
         public void UpdateFenceAppearance()
         {
             if (fenceAppearanceTimer == null)
@@ -998,11 +1093,11 @@ namespace GlassDesk
             SaveSettingsSoon();
         }
 
-        public Bitmap FileTileImage(DesktopItem item, FenceWindow fence)
+        public Bitmap FileTileImage(DesktopItem item, Control owner)
         {
             if (invoker == null) return null;
             if (fenceImages == null) fenceImages = new FenceImages(invoker, RedrawFences);
-            return fenceImages.Get(item, fence);
+            return fenceImages.Get(item, owner, RecycleBinHasItems);
         }
 
         void RedrawFences()
@@ -1063,35 +1158,63 @@ namespace GlassDesk
         }
 
         bool? binFull;
+        internal bool RecycleBinHasItems { get { return binFull.GetValueOrDefault(); } }
+        bool binCheckRunning, binCheckAgain, exiting;
         int binTick;
-        /// <summary>The Recycle Bin can fill or empty without the desktop changing (deleting from Explorer,
-        /// emptying it), so check it every few seconds and swap the full/empty icon when it changes.</summary>
-        readonly List<System.IO.FileSystemWatcher> binWatchers = new List<System.IO.FileSystemWatcher>();
-        /// <summary>Watch the bin folders too, so the icon changes right away instead of on the next check.</summary>
-        void WatchRecycleBin()
+        List<FileSystemWatcher> binWatchers;
+
+        void WatchRecycleBin(List<string> folders)
         {
-            foreach (string dir in Native.RecycleBinFolders())
+            binWatchers = new List<FileSystemWatcher>();
+            foreach (string dir in folders)
                 try
                 {
-                    var w = new System.IO.FileSystemWatcher(dir) { IncludeSubdirectories = false, NotifyFilter = System.IO.NotifyFilters.FileName | System.IO.NotifyFilters.DirectoryName };
-                    System.IO.FileSystemEventHandler h = delegate { try { BeginInvokeUi(delegate { CheckRecycleBin(true); }); } catch { } };
-                    w.Created += h; w.Deleted += h; w.Renamed += delegate { try { BeginInvokeUi(delegate { CheckRecycleBin(true); }); } catch { } };
+                    var w = new FileSystemWatcher(dir) { IncludeSubdirectories = false, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName };
+                    FileSystemEventHandler changed = delegate { QueueRecycleBinCheck(); };
+                    w.Created += changed; w.Deleted += changed; w.Renamed += delegate { QueueRecycleBinCheck(); };
                     w.EnableRaisingEvents = true;
                     binWatchers.Add(w);
                 }
                 catch { }
         }
-        void BeginInvokeUi(Action a)
+
+        void StopWatchingRecycleBin()
         {
-            foreach (var f in fences.Values) if (f.IsHandleCreated) { f.BeginInvoke(a); return; }
+            if (binWatchers != null) foreach (var w in binWatchers) w.Dispose();
+            binWatchers = null;
+            binFull = null;
+            binCheckAgain = false;
+        }
+
+        void QueueRecycleBinCheck()
+        {
+            try { invoker.BeginInvoke(new Action(delegate { CheckRecycleBin(true); })); }
+            catch (InvalidOperationException) { }
         }
 
         void CheckRecycleBin(bool force = false)
         {
+            if (exiting || preview || !Settings.ShowFences || invoker == null || Paused || hiddenByUser) return;
+            if (binCheckRunning) { binCheckAgain |= force; return; }
             if (!force && ++binTick % 2 != 0 && binFull.HasValue) return;
-            bool full = Native.RecycleBinFull();
-            if (binFull.HasValue && binFull.Value == full) return;
+            if (fenceImages == null) fenceImages = new FenceImages(invoker, RedrawFences);
+            binCheckRunning = fenceImages.ReadRecycleBin(binWatchers == null, delegate(bool full, List<string> folders)
+            {
+                binCheckRunning = false;
+                bool again = binCheckAgain;
+                binCheckAgain = false;
+                if (exiting || !Settings.ShowFences || Paused || hiddenByUser) return;
+                if (binWatchers == null && folders != null) WatchRecycleBin(folders);
+                UpdateRecycleBinIcon(full);
+                if (again) CheckRecycleBin(true);
+            });
+        }
+
+        void UpdateRecycleBinIcon(bool full)
+        {
+            bool changed = RecycleBinHasItems != full;
             binFull = full;
+            if (!changed) return;
             foreach (var f in fences.Values)
             {
                 bool hit = false;
@@ -1592,6 +1715,7 @@ namespace GlassDesk
         // =============================================================== exit
         public void Exit()
         {
+            exiting = true;
             try
             {
                 Settings.Save();
@@ -1600,8 +1724,9 @@ namespace GlassDesk
                 if (iconsHiddenByUs) Native.SetDesktopIconsVisible(true);
                 if (Peeking) EndPeek();
                 if (hotkey != null) { hotkey.Set(1, false, Keys.G); hotkey.Set(2, false, Keys.F); hotkey.Set(3, false, Keys.Space); hotkey.Destroy(); }
-                if (dblClick != null) dblClick.Dispose();
+                if (dblClick != null) { dblClick.Dispose(); dblClick = null; }
                 foreach (var w in watchers) w.Dispose();
+                StopWatchingRecycleBin();
                 tray.Visible = false; tray.Dispose();
                 if (settingsForm != null) settingsForm.Close();
                 foreach (var w in Windows.ToArray()) w.Close();
@@ -1614,6 +1739,8 @@ namespace GlassDesk
         {
             if (disposing)
             {
+                exiting = true;
+                StopWatchingRecycleBin();
                 if (settingsSaveTimer != null) settingsSaveTimer.Dispose();
                 if (fenceAppearanceTimer != null) fenceAppearanceTimer.Dispose();
                 if (fenceImages != null) fenceImages.Dispose();
@@ -1656,7 +1783,22 @@ namespace GlassDesk
         class HotkeyWindow : Control
         {
             readonly App app;
-            public HotkeyWindow(App app) { this.app = app; CreateControl(); }
+            public HotkeyWindow(App app)
+            {
+                this.app = app;
+                CreateControl();
+            }
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var parameters = base.CreateParams;
+                    parameters.Caption = DesktopMenu.WindowTitle;
+                    parameters.Style &= ~(0x40000000 | 0x10000000); // top-level, hidden
+                    parameters.ExStyle |= 0x80; // no taskbar entry
+                    return parameters;
+                }
+            }
             public void Destroy() { Dispose(); }
             readonly bool[] on = new bool[5];
             /// <summary>Turns Ctrl + Alt + key on or off for the given id.</summary>
@@ -1669,6 +1811,12 @@ namespace GlassDesk
             }
             protected override void WndProc(ref Message m)
             {
+                DesktopAction action;
+                if (m.Msg == DesktopMenu.MessageId && DesktopMenu.TryGetAction(m.WParam, out action))
+                {
+                    app.RunDesktopAction(action);
+                    return;
+                }
                 if (m.Msg == 0x312 && m.WParam.ToInt32() == 1) app.ToggleVisible();
                 if (m.Msg == 0x312 && m.WParam.ToInt32() == 2) app.ShowSearch();
                 if (m.Msg == 0x312 && m.WParam.ToInt32() == 3) app.Peek();
@@ -1681,7 +1829,7 @@ namespace GlassDesk
         public void StartPreview(bool dark)
         {
             Settings = new Settings();
-            Lang.Init(Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_LANG") ?? "en");
+            Lang.Init();
             Settings.Theme = dark ? "Dark" : "Light";
             Settings.GlassStyle = Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_CLEAR") == "1" ? "clear" : (Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_STYLE") ?? "frosted");
             Settings.Opacity = dark ? 30 : 34;

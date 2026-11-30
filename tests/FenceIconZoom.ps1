@@ -39,7 +39,7 @@ try {
     $app.Rebuild()
     $fence = $app.DesktopFences() | Where-Object Id -eq 'cat.apps' | Select-Object -First 1
     $fence.SetPanelBounds([Drawing.Rectangle]::new(120, 120, 280, 120))
-    $bounds = $fence.PanelBounds
+    $compactBounds = $fence.PanelBounds
     $id = $fence.Id
     $members = [Reflection.BindingFlags]'Instance,NonPublic'
     $scroll = $fence.GetType().GetField('scroll', $members)
@@ -73,16 +73,27 @@ try {
     Assert ($intermediate -gt 1 -and $intermediate -lt 1.08) 'The animation did not render an intermediate icon size.'
     Wait-ForSettingsSave
     Assert ($imageSize.GetValue($fence, $null) -gt $mediumImage) 'The rendered icons did not reach the new size.'
-    Send-Wheel 1500 $mkControl
+    $fence.SetPanelBounds([Drawing.Rectangle]::new(120, 120, 320, 230))
+    $bounds = $fence.PanelBounds
+    Send-Wheel 4200 $mkControl
     $largeScroll = $scroll.GetValue($fence)
     Send-Wheel 120 $mkControl
-    Assert ((Near $cfg.FenceIconZoom[$id] 1.8) -and $scroll.GetValue($fence) -eq $largeScroll) 'Zoom should stay at the upper limit without scrolling.'
+    Assert ((Near $cfg.FenceIconZoom[$id] 3.6) -and $scroll.GetValue($fence) -eq $largeScroll) 'Zoom should stay at the upper limit without scrolling.'
     Wait-ForSettingsSave
     $largeImage = $imageSize.GetValue($fence, $null)
+    Assert ($largeImage -eq [Math]::Round($mediumImage * 3.6)) 'A large fence did not display the new maximum icon size.'
     Assert (($tileWidth.GetValue($fence, $null) - $largeImage) -le $mediumGap -and
         ($tileHeight.GetValue($fence, $null) - $largeImage) -eq $rowPadding) 'Icon zoom expanded the spacing between files.'
+    $loaded = $load.Invoke($null, [object[]]@($path.PSObject.BaseObject))
+    Assert (Near $loaded.FenceIconZoom[$id] 3.6) 'The enlarged scale was lost when reloading settings.'
+    $fence.SetPanelBounds($compactBounds)
+    $content = $fence.GetType().GetProperty('Content', $members).GetValue($fence, $null)
+    $topInset = $fence.GetType().GetProperty('ImageTopInset', $members).GetValue($fence, $null)
+    Assert (($imageSize.GetValue($fence, $null) + $topInset) -le $content.Height) 'A compact fence cuts off the enlarged icon.'
+    $fence.SetPanelBounds($bounds)
+    Assert ($imageSize.GetValue($fence, $null) -eq $largeImage) 'Resizing the fence did not restore the saved scale.'
     $null = $cfg.LockedPanels.Add($id)
-    Send-Wheel -1800 $mkControl
+    Send-Wheel -6000 $mkControl
     Assert (Near $cfg.FenceIconZoom[$id] 0.65) 'Zoom should stay within the lower limit.'
     Send-Wheel 150 $mkControl
     Wait-ForSettingsSave
