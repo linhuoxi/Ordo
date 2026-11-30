@@ -827,7 +827,7 @@ namespace GlassDesk
             if (date == null) return;
             DateTime d;
             if (!DateTime.TryParseExact(date.Trim(), new[] { "yyyy-MM-dd", "yyyy-M-d", "d/M/yyyy", "d.M.yyyy" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
-            { MessageBox.Show("Please write the date like 2026-12-25.", "GlassDesk"); return; }
+            { MessageBox.Show("Please write the date like 2026-12-25.", App.ProductName); return; }
             Cfg.CountdownTitle = title.Trim(); Cfg.CountdownDate = d.ToString("yyyy-MM-dd"); Cfg.Save(); Redraw();
         }
     }

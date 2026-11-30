@@ -1,7 +1,7 @@
 param([switch]$Staged)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot
-$binary = if ($Staged) { 'build\staging\GlassDesk.exe' } else { 'build\GlassDesk.exe' }
+$binary = if ($Staged) { 'build\staging\Ordo.exe' } else { 'build\Ordo.exe' }
 $assembly = [Reflection.Assembly]::LoadFrom((Join-Path $project $binary))
 
 Add-Type -TypeDefinition @'

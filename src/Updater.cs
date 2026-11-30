@@ -27,7 +27,7 @@ namespace GlassDesk
                 var r = base.GetWebRequest(address);
                 r.Timeout = 15000;
                 var h = r as HttpWebRequest;
-                if (h != null) { h.UserAgent = "GlassDesk/" + App.Version; h.Accept = "application/json"; h.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; }
+                if (h != null) { h.UserAgent = "Ordo/" + App.Version; h.Accept = "application/json"; h.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; }
                 return r;
             }
         }
@@ -173,7 +173,7 @@ namespace GlassDesk
 
         /// <summary>Looks through the recent releases (not only "latest": that one may be the Linux or
         /// Android release) and returns the newest one that has a Windows installer. The version comes
-        /// from the installer's name (GlassDesk-Setup-1.9.4.msi), falling back to the release tag.</summary>
+        /// from the installer's name (Ordo-Setup-1.9.4.msi), falling back to the release tag.</summary>
         static Release Fetch(string repo)
         {
             var list = Http.GetJsonArray("https://api.github.com/repos/" + repo + "/releases?per_page=30");
@@ -202,7 +202,7 @@ namespace GlassDesk
             return best;
         }
 
-        /// <summary>"Windows_GlassDesk-Setup-1.9.4.msi" → 1.9.4.</summary>
+        /// <summary>"Windows_Ordo-Setup-1.9.4.msi" → 1.9.4.</summary>
         static Version VersionFromName(string name)
         {
             var m = System.Text.RegularExpressions.Regex.Match(name, @"(\d+\.\d+(\.\d+){0,2})\.msi$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -230,18 +230,18 @@ namespace GlassDesk
         void Done(Release rel, string err, bool manual)
         {
             S.LastUpdateCheck = DateTime.UtcNow.Ticks; S.Save();
-            if (err != null) { if (manual) MessageBox.Show(err, "GlassDesk updates", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (err != null) { if (manual) MessageBox.Show(err, "Ordo updates", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             Version cur = App.VersionNumber;
             if (!IsNewer(rel.Version, cur))
             {
-                if (manual) MessageBox.Show("You have the latest version (" + App.Version + ").", "GlassDesk updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (manual) MessageBox.Show("You have the latest version (" + App.Version + ").", "Ordo updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (!manual && !rel.Urgent && S.SkipVersion == rel.Version.ToString()) return;
             pending = rel;
             // an important fix pops up straight away (and can't be skipped); a normal update is a quiet notification
             if (manual || rel.Urgent) ShowOffer();
-            else app.Notify("GlassDesk " + Short(rel.Version) + " is available", "Click here to see what's new and update.", ShowOffer);
+            else app.Notify("Ordo " + Short(rel.Version) + " is available", "Click here to see what's new and update.", ShowOffer);
         }
 
         public static string Short(Version v) { return v.Build > 0 ? v.ToString(3) : v.ToString(2); }
@@ -267,7 +267,7 @@ namespace GlassDesk
             {
                 this.app = app; this.rel = rel;
                 Theme t = app.Theme; float k = app.DpiScale;
-                Text = "GlassDesk update"; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
+                Text = "Ordo update"; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
                 StartPosition = FormStartPosition.CenterScreen; TopMost = true; Icon = app.AppIcon; AutoScaleMode = AutoScaleMode.None;
                 ClientSize = new Size((int)(480 * k), (int)(360 * k));
                 BackColor = t.Dark ? Color.FromArgb(28, 30, 38) : Color.FromArgb(246, 247, 250);
@@ -275,7 +275,7 @@ namespace GlassDesk
                 Font = Gfx.SafeFont(t.FontName, 13.5f * k, FontStyle.Regular);
                 Color sub = t.Dark ? Color.FromArgb(150, 156, 172) : Color.FromArgb(104, 110, 124);
                 int pad = (int)(22 * k);
-                var head = new Label { Text = rel.Urgent ? "Important update: GlassDesk " + Short(rel.Version) : "GlassDesk " + Short(rel.Version) + " is ready", ForeColor = rel.Urgent ? Color.FromArgb(255, 255, 90, 80) : ForeColor, AutoSize = false, Location = new Point(pad, pad), Size = new Size(ClientSize.Width - 2 * pad, (int)(30 * k)), Font = Gfx.SafeFont(t.FontName, 20 * k, FontStyle.Bold) };
+                var head = new Label { Text = rel.Urgent ? "Important update: Ordo " + Short(rel.Version) : "Ordo " + Short(rel.Version) + " is ready", ForeColor = rel.Urgent ? Color.FromArgb(255, 255, 90, 80) : ForeColor, AutoSize = false, Location = new Point(pad, pad), Size = new Size(ClientSize.Width - 2 * pad, (int)(30 * k)), Font = Gfx.SafeFont(t.FontName, 20 * k, FontStyle.Bold) };
                 var cur = new Label { Text = "You have " + App.Version + ". The update keeps your fences, widgets and settings.", AutoSize = false, Location = new Point(pad, head.Bottom + (int)(4 * k)), Size = new Size(ClientSize.Width - 2 * pad, (int)(22 * k)), ForeColor = sub };
                 string notes = string.IsNullOrEmpty(rel.Notes) ? "No release notes." : rel.Notes.Replace("\r\n", "\n").Replace("\n", "\r\n");
                 if (notes.Length > 1200) notes = notes.Substring(0, 1200) + "…";
@@ -318,9 +318,9 @@ namespace GlassDesk
                 bar.Visible = true; state.Text = "Downloading " + rel.MsiName + "…";
                 try
                 {
-                    string dir = Path.Combine(Path.GetTempPath(), "GlassDesk-Update");
+                    string dir = Path.Combine(Path.GetTempPath(), "Ordo-Update");
                     Directory.CreateDirectory(dir);
-                    file = Path.Combine(dir, "GlassDesk-Setup-" + Short(rel.Version) + ".msi");
+                    file = Path.Combine(dir, "Ordo-Setup-" + Short(rel.Version) + ".msi");
                     if (File.Exists(file)) File.Delete(file);
                     dl = Http.NewDownloader();
                     dl.DownloadProgressChanged += (s, e) => { bar.Value = Math.Max(0, Math.Min(100, e.ProgressPercentage)); };
@@ -346,7 +346,7 @@ namespace GlassDesk
                     for (int i = 0; i < 8; i++) if (head[i] != magic[i]) { Fail("The downloaded file isn't a valid installer, so it wasn't run."); return; }
                 }
                 catch { Fail("Couldn't open the downloaded installer."); return; }
-                state.Text = "Installing… GlassDesk will restart by itself.";
+                state.Text = "Installing… Ordo will restart by itself.";
                 try
                 {
                     Process.Start(new ProcessStartInfo("msiexec.exe", "/i \"" + file + "\" /passive /norestart") { UseShellExecute = true });

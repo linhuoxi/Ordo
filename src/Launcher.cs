@@ -284,7 +284,7 @@ namespace GlassDesk
                 if (acts.Count < 3 && ql.Length >= 3 && c[0].StartsWith(ql))
                 {
                     string id = c[0];
-                    acts.Add(new Act { Glyph = "›", Title = c[1], Hint = Lang.L("GlassDesk command"), Run = delegate
+                    acts.Add(new Act { Glyph = "›", Title = c[1], Hint = Lang.L("Ordo command"), Run = delegate
                     {
                         Finish();
                         if (id == "settings") app.ShowSettings();
@@ -757,7 +757,7 @@ namespace GlassDesk
                 else if (reveal) Process.Start("explorer.exe", "/select,\"" + it.Path + "\"");
                 else Process.Start(new ProcessStartInfo(it.Path) { UseShellExecute = true });
             }
-            catch (Exception ex) { MessageBox.Show("Could not open \"" + it.Name + "\".\n\n" + ex.Message, "GlassDesk"); }
+            catch (Exception ex) { MessageBox.Show("Could not open \"" + it.Name + "\".\n\n" + ex.Message, App.ProductName); }
             Finish();
         }
 
@@ -775,7 +775,7 @@ namespace GlassDesk
         readonly List<Tip> Tips;
         readonly string head, sub, okText;
 
-        public WelcomeForm(App app) : this(app, string.Format(Lang.L("Welcome to GlassDesk {0}"), App.Version), Lang.L("A few things to try first."), new List<Tip>
+        public WelcomeForm(App app) : this(app, string.Format(Lang.L("Welcome to Ordo {0}"), App.Version), Lang.L("A few things to try first."), new List<Tip>
         {
             new Tip("drop", Lang.L("Liquid glass"), Lang.L("Real bending, frosted glass like Apple's. Settings → Appearance → Glass style → Liquid.")),
             new Tip("palette", Lang.L("A style for each widget"), Lang.L("Right-click a widget → Style. Notes, Reminders, rings, gauges and more.")),
@@ -898,7 +898,7 @@ namespace GlassDesk
             // buttons
             var fB = Gfx.F(T.FontName, 13.5f * k, FontStyle.Bold);
             using (var b = new SolidBrush(P.Sub))
-                g.DrawString("GlassDesk " + App.Version, Gfx.F(T.FontName, 12 * k, FontStyle.Regular), b, new RectangleF(Pad, StartRect.Y, SettingsRect.X - Pad, StartRect.Height), Gfx.Left);
+                g.DrawString(App.ProductName + " " + App.Version, Gfx.F(T.FontName, 12 * k, FontStyle.Regular), b, new RectangleF(Pad, StartRect.Y, SettingsRect.X - Pad, StartRect.Height), Gfx.Left);
             var sr = SettingsRect;
             Chip(g, sr, sr.Height / 2f, hotBtn == 1);
             using (var b = new SolidBrush(P.Text)) g.DrawString(Lang.L("Open Settings"), fB, b, sr, Gfx.Center);

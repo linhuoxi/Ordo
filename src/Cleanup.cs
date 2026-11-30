@@ -123,7 +123,7 @@ namespace GlassDesk
             {
                 if (list.Count < 5) return;
                 s.CleanLastAsk = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); s.Save();
-                app.Notify(string.Format(Lang.L("GlassDesk can tidy {0} old files"), list.Count), Lang.L("Nothing moves until you say yes. Click to see them."), delegate { Show(list); });
+                app.Notify(string.Format(Lang.L("Ordo can tidy {0} old files"), list.Count), Lang.L("Nothing moves until you say yes. Click to see them."), delegate { Show(list); });
             });
         }
 
@@ -246,7 +246,7 @@ namespace GlassDesk
         {
             ShowInTaskbar = true; TopMost = true;
             if (app.AppIcon != null) Icon = app.AppIcon;
-            Text = "GlassDesk — " + Lang.L("Tidy up old files");
+            Text = App.ProductName + " — " + Lang.L("Tidy up old files");
             Add("shots", Lang.L("Old screenshots"), Lang.L("Older than 2 weeks · go to Pictures › Old screenshots"), items);
             Add("installers", Lang.L("Old installers"), Lang.L("Downloaded over 2 weeks ago · go to Downloads › Old installers"), items);
             Add("desktop", Lang.L("Desktop files you haven't opened in 2 months"), Lang.L("Go to a folder on your desktop: Old desktop files"), items);

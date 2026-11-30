@@ -2,7 +2,7 @@
 param([int]$Count = 600, [switch]$Staged)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$binary = if ($Staged) { 'build\staging\GlassDesk.exe' } else { 'build\GlassDesk.exe' }
+$binary = if ($Staged) { 'build\staging\Ordo.exe' } else { 'build\Ordo.exe' }
 $asm = [Reflection.Assembly]::LoadFrom((Join-Path $root $binary))
 $dir = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('GlassDesk-perf-' + [guid]::NewGuid())))
 $created = @()

@@ -2,7 +2,7 @@
 param([switch]$Staged)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
-$binary = if ($Staged) { 'build\staging\GlassDesk.exe' } else { 'build\GlassDesk.exe' }
+$binary = if ($Staged) { 'build\staging\Ordo.exe' } else { 'build\Ordo.exe' }
 $exe = Join-Path $repo $binary
 $assembly = [Reflection.Assembly]::LoadFrom($exe)
 $flags = [Reflection.BindingFlags]'Static,Public,NonPublic'
@@ -10,6 +10,13 @@ function Assert($condition, $message) { if (!$condition) { throw $message } }
 $settings = $assembly.GetType('GlassDesk.Settings')
 $load = $settings.GetMethod('Load', $flags, $null, [type[]]@([string]), $null)
 $reader = $assembly.GetType('GlassDesk.FenceTemplate').GetMethod('Read', $flags)
+Assert ((Get-Item -LiteralPath $exe).VersionInfo.ProductName -eq 'Ordo') 'Windows product name was not updated'
+$menuMatch = $assembly.GetType('GlassDesk.DesktopMenu').GetMethod('MatchesRegistration', $flags)
+$legacyExe = Join-Path (Split-Path $exe) 'GlassDesk.exe'
+$legacyCommand = '"' + $legacyExe + '" --settings'
+Assert ($menuMatch.Invoke($null, [object[]]@($legacyCommand, $exe.PSObject.BaseObject))) 'Existing desktop menu command did not match'
+$otherCommand = '"C:\Other\GlassDesk.exe" --settings'
+Assert (!$menuMatch.Invoke($null, [object[]]@($otherCommand, $exe.PSObject.BaseObject))) 'Desktop menu migration matched an unrelated installation'
 $sample = Get-ChildItem -LiteralPath (Join-Path $repo 'examples') -Filter '*.json' | Select-Object -First 1
 $stream = $sample.OpenRead()
 try { $template = $reader.Invoke($null, @($stream)) } finally { $stream.Dispose() }
@@ -93,6 +100,7 @@ try {
     $app.ShowSettings(3)
     $form = [Windows.Forms.Application]::OpenForms | Where-Object { $_.GetType().Name -eq 'SettingsForm' } | Select-Object -First 1
     Assert ($null -ne $form) 'Organizer settings failed to open'
+    Assert ($form.Text.StartsWith('Ordo ')) 'Settings title does not contain the new product name'
     $form.ShowPage(0)
     $form.Close()
     'PASS: compiled resources, template validation, preview classification, persisted rules and preferences, settings window.'

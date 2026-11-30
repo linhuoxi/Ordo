@@ -28,7 +28,7 @@ namespace GlassDesk
         public SettingsForm(App app, int startPage)
         {
             this.app = app; page = startPage;
-            Text = Lang.L("Desktop organizer settings");
+            Text = Lang.L("Ordo desktop settings");
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.None;
             Icon = app.AppIcon;
@@ -52,7 +52,7 @@ namespace GlassDesk
             while (Controls.Count != 0) Controls[Controls.Count - 1].Dispose();
             Controls.Clear(); navs.Clear();
             P = Palette.From(app.Theme);
-            Text = Lang.L("Desktop organizer settings");
+            Text = Lang.L("Ordo desktop settings");
             k = app.DpiScale;
             string ui = app.Theme.FontName;
             string semi = app.Theme.DisplayFont;
@@ -80,7 +80,7 @@ namespace GlassDesk
 
             var logo = new LogoBox(k) { Location = new Point((int)(18 * k), (int)(20 * k)), BackColor = Color.Transparent };
             side.Controls.Add(logo);
-            var name = new Label { Text = Lang.L("Desktop organizer"), Font = fSection, ForeColor = P.Text,
+            var name = new Label { Text = App.ProductName, Font = fSection, ForeColor = P.Text,
                 AutoSize = true, MaximumSize = new Size((int)(128 * k), 0), Location = new Point((int)(62 * k), (int)(27 * k)), BackColor = Color.Transparent };
             side.Controls.Add(name);
             int y = (int)(82 * k);
@@ -260,7 +260,7 @@ namespace GlassDesk
                 }
             };
             Row(Lang.L("Desktop context menu"), Lang.L("Open settings from the desktop. On Windows 11, choose Show more options."), menuToggle);
-            Row(Lang.L("Start with Windows"), "Launch GlassDesk automatically when you sign in", Toggle(S.StartWithWindows, v => S.StartWithWindows = v));
+            Row(Lang.L("Start with Windows"), "Launch Ordo automatically when you sign in", Toggle(S.StartWithWindows, v => S.StartWithWindows = v));
             Row(Lang.L("Show / hide shortcut"), "Press Ctrl + Alt + G to show or hide every panel", Toggle(S.Hotkey, v => S.Hotkey = v));
             Row(Lang.L("Quick search shortcut"), "Press Ctrl + Alt + F to find anything on your desktop", Toggle(S.SearchHotkey, v => S.SearchHotkey = v));
             Row(Lang.L("Peek shortcut"), "Press Ctrl + Alt + Space to bring your fences and widgets over your apps", Toggle(S.PeekHotkey, v => S.PeekHotkey = v));
@@ -361,7 +361,7 @@ namespace GlassDesk
             }));
 
             Section(Lang.L("Layout"));
-            Row(Lang.L("Rescan desktop"), "GlassDesk watches for changes, but you can refresh now", Button(Lang.L("Rescan"), false, delegate { app.Rebuild(); }));
+            Row(Lang.L("Rescan desktop"), "Ordo watches for changes, but you can refresh now", Button(Lang.L("Rescan"), false, delegate { app.Rebuild(); }));
             Row(Lang.L("Reset fence layout"), "Put all fences back in a tidy column", Button(Lang.L("Reset"), false, delegate { app.ResetLayout(true); }));
         }
 

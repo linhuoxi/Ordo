@@ -15,7 +15,7 @@ Edit note	Editar nota
 Organize desktop…	Organizar escritorio…
 Rescan desktop	Volver a escanear el escritorio
 Check for updates	Buscar actualizaciones
-Exit GlassDesk	Salir de GlassDesk
+Exit Ordo	Salir de Ordo
 Change event…	Cambiar evento…
 Another quote	Otra cita
 Open profile	Abrir perfil
@@ -79,7 +79,7 @@ Hide or show all panels	Mostrar u ocultar todos los paneles
 Make a new fence	Crear un grupo nuevo
 Dark mode	Modo oscuro
 Light mode	Modo claro
-GlassDesk command	Comando de GlassDesk
+Ordo command	Comando de Ordo
 Search the web for "{0}"	Buscar «{0}» en la web
 Search your desktop and apps…	Busca en tu escritorio y tus apps…
 Your desktop is empty	Tu escritorio está vacío
@@ -96,7 +96,7 @@ Quick search	Búsqueda rápida
 Press Ctrl + Alt + F to find and open anything on your desktop.	Pulsa Ctrl + Alt + F para buscar y abrir cualquier cosa de tu escritorio.
 Themes	Temas
 26 looks, from GlassDesk glass to Mica and Acrylic. Settings → Appearance.	26 estilos, del cristal de GlassDesk a Mica y Acrylic. Configuración → Apariencia.
-Welcome to GlassDesk	Bienvenido a GlassDesk
+Welcome to Ordo	Bienvenido a Ordo
 Your desktop, organized in beautiful glass.	Tu escritorio, organizado en un cristal precioso.
 Get started	Empezar
 NOW PLAYING	REPRODUCIENDO
@@ -276,8 +276,8 @@ medium	medio
 Can't reach the weather service – trying again in a minute	No se puede conectar con el servicio del tiempo – se reintentará en un minuto
 The weather service sent something unexpected	El servicio del tiempo envió algo inesperado
 Unsorted	Sin ordenar
-How GlassDesk starts and behaves.	Cómo se inicia y se comporta GlassDesk.
-Launch GlassDesk automatically when you sign in	Abre GlassDesk automáticamente al iniciar sesión
+How Ordo starts and behaves.	Cómo se inicia y se comporta Ordo.
+Launch Ordo automatically when you sign in	Abre Ordo automáticamente al iniciar sesión
 Press Ctrl + Alt + G to show or hide every panel	Pulsa Ctrl + Alt + G para mostrar u ocultar todos los paneles
 Press Ctrl + Alt + F to find anything on your desktop	Pulsa Ctrl + Alt + F para buscar cualquier cosa en tu escritorio
 Stop panels from being moved or resized by accident	Evita que los paneles se muevan o cambien de tamaño por accidente
@@ -333,7 +333,7 @@ Drop an icon on a folder to move it inside (hold Ctrl to copy)	Suelta un icono s
 Drag files in from Explorer, or drag icons out to Explorer and other apps	Arrastra archivos desde el Explorador, o arrastra iconos al Explorador y a otras apps
 Drop an icon on the Recycle Bin to delete it	Suelta un icono sobre la papelera para eliminarlo
 Show any folder (Downloads, a project…) as its own fence	Muestra cualquier carpeta (Descargas, un proyecto…) como su propio grupo
-GlassDesk watches for changes, but you can refresh now	GlassDesk vigila los cambios, pero puedes actualizar ahora
+Ordo watches for changes, but you can refresh now	Ordo vigila los cambios, pero puedes actualizar ahora
 Put all fences back in a tidy column	Vuelve a poner todos los grupos en una columna ordenada
 GlassDesk is built to stay out of the way.	GlassDesk está hecho para no molestar.
 Refresh the system monitor every 5 seconds instead of 2	Actualiza el monitor del sistema cada 5 segundos en vez de 2
@@ -422,7 +422,7 @@ Liquid glass type	Tipo de vidrio líquido
 Regular is a little frosted and easy to read; Clear shows the most of your wallpaper	Normal es algo esmerilado y fácil de leer; Transparente muestra más de tu fondo
 Melt nearby panels together	Fundir paneles cercanos
 Liquid glass panels close to each other join with a liquid bridge, like drops of water	Los paneles de vidrio líquido cercanos se unen con un puente líquido, como gotas de agua
-Liquid glass bends and blurs your wallpaper through every panel. To do that, GlassDesk keeps extra copies of your wallpaper in memory, so it uses more RAM (about 100–200 MB more, depending on your screen size).\n\nTurn on liquid glass?	El vidrio líquido curva y desenfoca tu fondo en cada panel. Para ello, GlassDesk guarda copias extra de tu fondo en memoria, así que usa más RAM (unos 100–200 MB más, según el tamaño de tu pantalla).\n\n¿Activar el vidrio líquido?
+Liquid glass bends and blurs your wallpaper through every panel. To do that, Ordo keeps extra copies of your wallpaper in memory, so it uses more RAM (about 100–200 MB more, depending on your screen size).\n\nTurn on liquid glass?	El vidrio líquido curva y desenfoca tu fondo en cada panel. Para ello, Ordo guarda copias extra de tu fondo en memoria, así que usa más RAM (unos 100–200 MB más, según el tamaño de tu pantalla).\n\n¿Activar el vidrio líquido?
 Real bending, frosted glass like Apple's. Settings → Appearance → Glass style → Liquid.	Vidrio esmerilado que curva la luz, como el de Apple. Configuración → Apariencia → Estilo del cristal → Líquido.
 A style for each widget	Un estilo para cada widget
 Right-click a widget → Style. Notes, Reminders, rings, gauges and more.	Clic derecho en un widget → Estilo. Notas, Recordatorios, anillos, medidores y más.
@@ -430,7 +430,7 @@ See it before you add it	Míralo antes de añadirlo
 Live desktop preview in Settings, and a Widgets tab in quick search (Ctrl + Alt + F).	Vista previa en vivo en Configuración y una pestaña de widgets en la búsqueda rápida (Ctrl + Alt + F).
 Smarter widgets	Widgets más listos
 Online calendar, every drive in System, game screenshot fences, clipboard and 3 new languages.	Calendario en línea, todos los discos en Sistema, grupos de capturas de juegos, portapapeles y 3 idiomas nuevos.
-Welcome to GlassDesk 2.0	Bienvenido a GlassDesk 2.0
+Welcome to Ordo 2.0	Bienvenido a Ordo 2.0
 Here's what's new — all made from your ideas.	Esto es lo nuevo — todo nació de vuestras ideas.
 My photos	Mis fotos
 My clock photos	Mis fotos del reloj
@@ -490,16 +490,16 @@ Files go to folders you can open any time, and Undo puts them back.	Los archivos
 Changed your mind? Undo puts every moved file back.	¿Cambiaste de idea? Deshacer devuelve cada archivo movido.
 Nothing to tidy	Nada que ordenar
 Your desktop, Downloads and screenshots look tidy already.	Tu escritorio, Descargas y capturas ya están ordenados.
-GlassDesk can tidy {0} old files	GlassDesk puede ordenar {0} archivos viejos
+Ordo can tidy {0} old files	Ordo puede ordenar {0} archivos viejos
 Nothing moves until you say yes. Click to see them.	Nada se mueve hasta que digas que sí. Haz clic para verlos.
 {0} months old	hace {0} meses
 {0} weeks old	hace {0} semanas
 {0} days old	hace {0} días
 Double-click the desktop	Doble clic en el escritorio
-GlassDesk {0} is here	GlassDesk {0} ya está aquí
+Ordo {0} is here	Ordo {0} ya está aquí
 What's new since version {0}, the one you had.	Novedades desde la versión {0}, la que tenías.
 Got it	Entendido
-Welcome to GlassDesk {0}	Bienvenido a GlassDesk {0}
+Welcome to Ordo {0}	Bienvenido a Ordo {0}
 A few things to try first.	Algunas cosas para probar primero.
 Double-click to hide all	Doble clic para ocultar todo
 Double-click an empty spot on the desktop for a clean wallpaper. Again to bring it back.	Doble clic en un espacio vacío del escritorio para ver solo el fondo. Otra vez para volver.
@@ -532,3 +532,4 @@ Now	Ahora
 No more events today	No hay más eventos hoy
 Small, Medium and Large	Pequeño, mediano y grande
 Right-click a widget or a fence and pick a size, like widgets on an iPhone.	Clic derecho en un widget o una cerca y elige un tamaño, como los widgets del iPhone.
+Ordo desktop settings	Configuración de Ordo

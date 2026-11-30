@@ -118,7 +118,7 @@ namespace GlassDesk
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Text = "GlassDesk";
+            Text = App.ProductName;
         }
 
         protected override CreateParams CreateParams

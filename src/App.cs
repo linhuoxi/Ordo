@@ -22,8 +22,8 @@ namespace GlassDesk
         public Icon AppIcon;
         public bool Paused;
 
-        /// <summary>Where the updater looks for new versions ("owner/repo" on GitHub). Can also be changed in Settings > About.</summary>
-        public const string DefaultRepo = "Stapc-svg/GlassDesk";
+        public const string ProductName = "Ordo";
+        public const string DefaultRepo = "linhuoxi/Ordo";
         public static Version VersionNumber { get { return typeof(App).Assembly.GetName().Version; } }
         public static string Version { get { return Updater.Short(VersionNumber); } }
         public bool Preview { get { return preview; } }
@@ -71,10 +71,11 @@ namespace GlassDesk
             Theme = Theme.From(Settings, DpiScale);
             AppIcon = MakeIcon();
             Safe("monitor layout", delegate { SwitchDisplayLayout(); });
+            Safe("desktop menu", DesktopMenu.RefreshRegistration);
 
             invoker = new Control(); invoker.CreateControl();
 
-            tray = new NotifyIcon { Icon = AppIcon, Text = Lang.L("Desktop organizer"), Visible = true };
+            tray = new NotifyIcon { Icon = AppIcon, Text = ProductName, Visible = true };
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
             tray.BalloonTipClicked += delegate { var a = balloonClick; balloonClick = null; if (a != null) a(); };
             tray.BalloonTipClosed += delegate { balloonClick = null; };
@@ -135,7 +136,7 @@ namespace GlassDesk
         {
             var tips = WhatsNew.Since(from, VersionNumber);
             if (tips.Count == 0) return;
-            var w = new WelcomeForm(this, string.Format(Lang.L("GlassDesk {0} is here"), Version),
+            var w = new WelcomeForm(this, string.Format(Lang.L("Ordo {0} is here"), Version),
                 string.Format(Lang.L("What's new since version {0}, the one you had."), WhatsNew.Short(from)), tips, Lang.L("Got it"));
             w.Show(); w.Activate();
         }
@@ -419,7 +420,7 @@ namespace GlassDesk
         {
             if (Settings.GlassStyle == "liquid") return true;
             foreach (var v in Settings.WidgetStyles.Values) if (v == "mac") return true;   // already using it
-            var r = MessageBox.Show(Lang.L("Liquid glass bends and blurs your wallpaper through every panel. To do that, GlassDesk keeps extra copies of your wallpaper in memory, so it uses more RAM (about 100–200 MB more, depending on your screen size).\n\nTurn on liquid glass?"),
+            var r = MessageBox.Show(Lang.L("Liquid glass bends and blurs your wallpaper through every panel. To do that, Ordo keeps extra copies of your wallpaper in memory, so it uses more RAM (about 100–200 MB more, depending on your screen size).\n\nTurn on liquid glass?"),
                 "GlassDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             return r == DialogResult.Yes;
         }
@@ -587,8 +588,8 @@ namespace GlassDesk
             name = name.Trim();
             if (name.Length == 0) name = "My fence";
             try { return CreateCustomFence(name, new string[0]); }
-            catch (IOException ex) { MessageBox.Show(ex.Message, "GlassDesk"); return null; }
-            catch (UnauthorizedAccessException ex) { MessageBox.Show(ex.Message, "GlassDesk"); return null; }
+            catch (IOException ex) { MessageBox.Show(ex.Message, ProductName); return null; }
+            catch (UnauthorizedAccessException ex) { MessageBox.Show(ex.Message, ProductName); return null; }
         }
 
         internal FenceWindow CreateCustomFence(string name, string[] masks)
@@ -614,7 +615,7 @@ namespace GlassDesk
         {
             string name;
             Settings.Titles.TryGetValue(id, out name);
-            if (MessageBox.Show("Delete the fence \"" + (name ?? "fence") + "\"?\n\nIts items go back to their normal fences. No files are deleted.", "GlassDesk",
+            if (MessageBox.Show("Delete the fence \"" + (name ?? "fence") + "\"?\n\nIts items go back to their normal fences. No files are deleted.", ProductName,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Settings.CustomFences.Remove(id);
             Settings.LockedPanels.Remove(id);
@@ -1317,7 +1318,7 @@ namespace GlassDesk
             var restore = m.Items.Add(Lang.L("Use Windows desktop"), null, delegate { RestoreWindowsDesktop(); });
             m.Opening += delegate { restore.Visible = CanRestoreWindowsDesktop; };
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(Lang.L("Exit GlassDesk"), null, delegate { Exit(); });
+            m.Items.Add(Lang.L("Exit Ordo"), null, delegate { Exit(); });
             var old = tray.ContextMenuStrip;
             tray.ContextMenuStrip = m;
             if (old != null) old.Dispose();
@@ -1525,7 +1526,7 @@ namespace GlassDesk
             if (!string.IsNullOrEmpty(rl)) foreach (var id in rl.Split(',')) Settings.Collapsed.Add("w:" + id);
             Settings.ShowPhotos = true;
             Settings.ShowGame = Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_GAME") != "0";
-            Settings.TodoText = "[ ] Science project slides\n[ ] Return library books\n[x] Pay phone bill\n[ ] Back up photos\n[x] Install GlassDesk 1.3";
+            Settings.TodoText = "[ ] Science project slides\n[ ] Return library books\n[x] Pay phone bill\n[ ] Back up photos\n[x] Install Ordo";
             string grp = Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_GROUP");   // e.g. music,quote
             if (!string.IsNullOrEmpty(grp)) Settings.Groups.Add(new List<string>(grp.Split(',')));
             CreateWidgets();

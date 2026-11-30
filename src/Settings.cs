@@ -51,7 +51,7 @@ namespace GlassDesk
         public string WeatherCity = "", WeatherPlace = "";          // what you typed / what Open-Meteo found
         public double WeatherLat = double.NaN, WeatherLon = double.NaN;
         public bool ShowTodo = true;
-        public string TodoText = "[ ] Try dragging an icon to another fence\n[ ] Make a rule in Settings > Organizer\n[x] Install GlassDesk";
+        public string TodoText = "[ ] Try dragging an icon to another fence\n[ ] Make a rule in Settings > Organizer\n[x] Install Ordo";
         public bool ShowPhotos = false;
         public bool ShowCountdown = true, ShowQuote = true, ShowMusic = true;
         public string LastSong = "", LastArtist = "";   // the music widget shows these when nothing is playing

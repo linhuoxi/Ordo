@@ -87,7 +87,7 @@ namespace GlassDesk
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
             BackColor = Color.Black; Opacity = 0; TopMost = true; KeyPreview = true;
             Bounds = SystemInformation.VirtualScreen;
-            Text = "GlassDesk peek";
+            Text = App.ProductName + " peek";
             MouseDown += delegate { done(); };
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) done(); };
             fade = new Timer { Interval = 15 };

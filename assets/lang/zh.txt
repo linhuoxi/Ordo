@@ -1,6 +1,6 @@
 # GlassDesk translation: English<TAB>translation. \n = new line. Missing lines stay in English.
 GlassDesk settings	GlassDesk 桌面整理设置
-Desktop organizer settings	桌面整理设置
+Ordo desktop settings	Ordo 桌面整理设置
 Light, dark, or follow the Windows setting.	选择浅色、深色，或跟随 Windows 设置。
 Auto	跟随系统
 Light	浅色
@@ -44,7 +44,7 @@ Edit note	编辑便签
 Organize desktop…	整理桌面…
 Rescan desktop	重新扫描桌面
 Check for updates	检查更新
-Exit GlassDesk	退出 GlassDesk
+Exit Ordo	退出 Ordo
 Change event…	更改事件…
 Another quote	换一句
 Open profile	打开主页
@@ -108,7 +108,7 @@ Hide or show all panels	显示或隐藏所有面板
 Make a new fence	新建分区
 Dark mode	深色模式
 Light mode	浅色模式
-GlassDesk command	GlassDesk 命令
+Ordo command	Ordo 命令
 Search the web for "{0}"	在网上搜索“{0}”
 Search your desktop and apps…	搜索桌面和应用…
 Your desktop is empty	桌面是空的
@@ -125,7 +125,7 @@ Quick search	快速搜索
 Press Ctrl + Alt + F to find and open anything on your desktop.	按 Ctrl + Alt + F 查找并打开桌面上的任何内容。
 Themes	主题
 26 looks, from GlassDesk glass to Mica and Acrylic. Settings → Appearance.	26 种外观，从 GlassDesk 玻璃到 Mica 和 Acrylic。设置 → 外观。
-Welcome to GlassDesk	欢迎使用 GlassDesk
+Welcome to Ordo	欢迎使用 Ordo
 Your desktop, organized in beautiful glass.	你的桌面，整理成精美的玻璃。
 Get started	开始使用
 NOW PLAYING	正在播放
@@ -306,8 +306,8 @@ Can't reach the weather service – trying again in a minute	无法连接天气�
 The weather service sent something unexpected	天气服务返回了异常数据
 Unsorted	待整理
 Restore	恢复
-How GlassDesk starts and behaves.	GlassDesk 如何启动和运行。
-Launch GlassDesk automatically when you sign in	登录 Windows 后自动启动。
+How Ordo starts and behaves.	Ordo 如何启动和运行。
+Launch Ordo automatically when you sign in	登录 Windows 后自动启动。
 Press Ctrl + Alt + G to show or hide every panel	按 Ctrl + Alt + G 显示或隐藏所有面板
 Press Ctrl + Alt + F to find anything on your desktop	按 Ctrl + Alt + F 在桌面上查找任何内容
 Stop panels from being moved or resized by accident	防止面板被意外移动或调整大小
@@ -363,7 +363,7 @@ Drop an icon on a folder to move it inside (hold Ctrl to copy)	把图标放到�
 Drag files in from Explorer, or drag icons out to Explorer and other apps	从资源管理器拖入文件，或把图标拖到资源管理器和其他应用
 Drop an icon on the Recycle Bin to delete it	把图标放到回收站上即可删除
 Show any folder (Downloads, a project…) as its own fence	把任意文件夹（下载、项目…）显示为单独的分区
-GlassDesk watches for changes, but you can refresh now	GlassDesk 会自动监视变化，你也可以立即刷新
+Ordo watches for changes, but you can refresh now	Ordo 会自动监视变化，你也可以立即刷新
 Put all fences back in a tidy column	把所有分区排回整齐的一列
 GlassDesk is built to stay out of the way.	GlassDesk 设计得不打扰你。
 Refresh the system monitor every 5 seconds instead of 2	系统监视器每 5 秒刷新一次，而不是 2 秒
@@ -452,7 +452,7 @@ Liquid glass type	液态玻璃类型
 Regular is a little frosted and easy to read; Clear shows the most of your wallpaper	常规略带磨砂、易于阅读；清透能看到最多的壁纸
 Melt nearby panels together	让相邻面板融合在一起
 Liquid glass panels close to each other join with a liquid bridge, like drops of water	彼此靠近的液态玻璃面板会像水滴一样以液体桥相连
-Liquid glass bends and blurs your wallpaper through every panel. To do that, GlassDesk keeps extra copies of your wallpaper in memory, so it uses more RAM (about 100–200 MB more, depending on your screen size).\n\nTurn on liquid glass?	液态玻璃会让每个面板中的壁纸弯曲和模糊。为此 GlassDesk 会在内存中保留壁纸的额外副本，因此会多占用内存（大约多 100–200 MB，取决于屏幕大小）。\n\n要开启液态玻璃吗？
+Liquid glass bends and blurs your wallpaper through every panel. To do that, Ordo keeps extra copies of your wallpaper in memory, so it uses more RAM (about 100–200 MB more, depending on your screen size).\n\nTurn on liquid glass?	液态玻璃会让每个面板中的壁纸弯曲和模糊。为此 Ordo 会在内存中保留壁纸的额外副本，因此会多占用内存（大约多 100–200 MB，取决于屏幕大小）。\n\n要开启液态玻璃吗？
 Real bending, frosted glass like Apple's. Settings → Appearance → Glass style → Liquid.	真实弯曲的磨砂玻璃，像 Apple 一样。设置 → 外观 → 玻璃样式 → 液态。
 A style for each widget	每个小组件都有自己的样式
 Right-click a widget → Style. Notes, Reminders, rings, gauges and more.	右键单击小组件 → 样式。便签、提醒事项、圆环、仪表等。
@@ -460,7 +460,7 @@ See it before you add it	添加前先看到
 Live desktop preview in Settings, and a Widgets tab in quick search (Ctrl + Alt + F).	设置中的实时桌面预览，以及快速搜索中的小组件标签（Ctrl + Alt + F）。
 Smarter widgets	更聪明的小组件
 Online calendar, every drive in System, game screenshot fences, clipboard and 3 new languages.	在线日历、系统中的所有磁盘、游戏截图分区、剪贴板和 3 种新语言。
-Welcome to GlassDesk 2.0	欢迎使用 GlassDesk 2.0
+Welcome to Ordo 2.0	欢迎使用 Ordo 2.0
 Here's what's new — all made from your ideas.	这些是新功能 — 都来自你们的想法。
 My photos	我的照片
 My clock photos	我的时钟照片
@@ -520,16 +520,16 @@ Files go to folders you can open any time, and Undo puts them back.	文件会移
 Changed your mind? Undo puts every moved file back.	改变主意了？撤销会把所有移动的文件放回。
 Nothing to tidy	无需整理
 Your desktop, Downloads and screenshots look tidy already.	你的桌面、下载和截图已经很整洁了。
-GlassDesk can tidy {0} old files	GlassDesk 可以整理 {0} 个旧文件
+Ordo can tidy {0} old files	Ordo 可以整理 {0} 个旧文件
 Nothing moves until you say yes. Click to see them.	在你同意之前不会移动任何文件。点击查看。
 {0} months old	{0} 个月前
 {0} weeks old	{0} 周前
 {0} days old	{0} 天前
 Double-click the desktop	双击桌面
-GlassDesk {0} is here	GlassDesk {0} 来了
+Ordo {0} is here	Ordo {0} 来了
 What's new since version {0}, the one you had.	自你之前的 {0} 版本以来的新功能。
 Got it	知道了
-Welcome to GlassDesk {0}	欢迎使用 GlassDesk {0}
+Welcome to Ordo {0}	欢迎使用 Ordo {0}
 A few things to try first.	先试试这些。
 Double-click to hide all	双击隐藏全部
 Double-click an empty spot on the desktop for a clean wallpaper. Again to bring it back.	双击桌面空白处只显示壁纸，再次双击恢复。

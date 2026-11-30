@@ -679,7 +679,7 @@ namespace GlassDesk
                 if (it.IsRecycleBin) Process.Start("explorer.exe", "shell:RecycleBinFolder");
                 else Process.Start(new ProcessStartInfo(it.Path) { UseShellExecute = true });
             }
-            catch (Exception ex) { MessageBox.Show("Could not open \"" + it.Name + "\".\n\n" + ex.Message, "GlassDesk", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show("Could not open \"" + it.Name + "\".\n\n" + ex.Message, App.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
         // ================================================================ drag & drop (target)
@@ -820,9 +820,9 @@ namespace GlassDesk
         void RecycleWithConfirm(string[] paths)
         {
             string what = paths.Length == 1 ? "\"" + Path.GetFileName(paths[0].TrimEnd('\\')) + "\"" : paths.Length + " items";
-            if (MessageBox.Show("Move " + what + " to the Recycle Bin?", "GlassDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (MessageBox.Show("Move " + what + " to the Recycle Bin?", App.ProductName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             foreach (string s in paths)
-                if (!Native.RecycleFile(s)) MessageBox.Show("Could not delete \"" + Path.GetFileName(s.TrimEnd('\\')) + "\".", "GlassDesk");
+                if (!Native.RecycleFile(s)) MessageBox.Show("Could not delete \"" + Path.GetFileName(s.TrimEnd('\\')) + "\".", App.ProductName);
             App.RescanSoon();
         }
 

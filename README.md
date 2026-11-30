@@ -1,13 +1,13 @@
-# GlassDesk 桌面整理
+# Ordo
 
-面向 Windows 10 和 11 的桌面整理工具。先预览整理结果，再用盒子分组显示桌面文件。分组保留文件的原始路径。拖到真实文件夹或回收站时会执行相应的 Windows 文件操作。
+Ordo 取拉丁语中「秩序、排列」之意，是一款面向 Windows 10 和 11 的桌面整理工具。先预览整理结果，再用盒子分组显示桌面文件。分组保留文件的原始路径。拖到真实文件夹或回收站时会执行相应的 Windows 文件操作。
 
 - **整理**提供文件分组预览、整理规则、[规则模板](examples/桌面截图.json)和映射文件夹。
 - **盒子**可移动、锁定和收起。鼠标指向展开的盒子时，按住 `Ctrl` 或 `Shift` 滚动滚轮，可调整图标大小。
 - **小组件**提供可选的时钟和便签。**常规**中可启用桌面右键入口。
 - 可从整理页或托盘菜单选择「切回 Windows 桌面」，恢复系统图标视图。
 
-在 Windows 上可运行 [GlassDesk.exe](build/GlassDesk.exe)，也可以用 `build.bat --no-run` 从源码编译。直接执行 `build.bat` 会在构建成功后启动程序。
+在 Windows 上可运行 [Ordo.exe](build/Ordo.exe)，也可以用 `build.bat --no-run` 从源码编译。直接执行 `build.bat` 会在构建成功后启动程序。
 
 本项目基于 [Stapc-svg/GlassDesk](https://github.com/Stapc-svg/GlassDesk) 的提交 [`d61b919`](https://github.com/Stapc-svg/GlassDesk/commit/d61b919)，保留 [MIT 许可和署名](LICENSE)。
 
@@ -614,10 +614,10 @@ GlassDesk is made by one person in their free time. If it made your desktop nice
 
 使用 `--preview-settings`、`--preview-forms` 和 `--preview` 可渲染设置、整理预览及桌面盒子，参数 `light` 选择浅色。预览使用模拟桌面。
 
-基于 GlassDesk 2.2.1，源提交 `d61b919`。在 Windows 上运行 `build.bat --no-run` 可以只编译，生成 `build\GlassDesk.exe`。直接运行 `build.bat` 会在成功构建后启动程序。
+Windows 版本继续读取 `%AppData%\GlassDesk\settings.ini`，以保留已有的盒子、规则和图标大小设置。
 
 首次打开进入「整理」页，先预览，再决定是否用分组显示桌面文件。点击应用后，系统图标收起，应用、文件夹分开显示，文档、图片等文件类型共用标签分组。在整理页或托盘菜单选择「切回 Windows 桌面」可以恢复系统视图。已有的手动分组和模板规则会保留。
 
 * 「整理」可以预览文件分组、创建规则、导入[桌面截图模板](examples/桌面截图.json)和映射文件夹。日常分组记录文件的归属。拖到真实文件夹或回收站会执行 Windows 文件操作。
 * 「小组件」提供可选的时钟和便签，也可以收起旧配置中已启用的组件。
-* 「常规」里可开启桌面右键入口。Windows 11 使用「显示更多选项 → GlassDesk 桌面整理设置」。
+* 「常规」里可开启桌面右键入口。Windows 11 使用「显示更多选项 → Ordo 桌面整理设置」。

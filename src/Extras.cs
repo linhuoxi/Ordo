@@ -80,28 +80,28 @@ namespace GlassDesk
         public static void Export(App app)
         {
             app.Settings.Save();
-            using (var d = new SaveFileDialog { Title = "Save your GlassDesk layout", Filter = "GlassDesk layout (*.glassdesk)|*.glassdesk", FileName = "My GlassDesk " + DateTime.Now.ToString("yyyy-MM-dd") + ".glassdesk" })
+            using (var d = new SaveFileDialog { Title = "Save your Ordo layout", Filter = "Ordo layout (*.glassdesk)|*.glassdesk", FileName = "My Ordo " + DateTime.Now.ToString("yyyy-MM-dd") + ".glassdesk" })
             {
                 if (d.ShowDialog() != DialogResult.OK) return;
                 try
                 {
                     File.WriteAllText(d.FileName, Header + " " + App.Version + " · " + DateTime.Now.ToString("s") + "\r\n" + File.ReadAllText(SettingsFile), System.Text.Encoding.UTF8);
-                    MessageBox.Show("Saved. Open this file in GlassDesk on any PC (Settings > About > Import) to get the same fences, rules, widgets and look.", "GlassDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("Saved. Open this file in Ordo on any PC (Settings > About > Import) to get the same fences, rules, widgets and look.", App.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
-                catch (Exception ex) { MessageBox.Show("Couldn't save the file (" + ex.Message + ").", "GlassDesk"); }
+                catch (Exception ex) { MessageBox.Show("Couldn't save the file (" + ex.Message + ").", App.ProductName); }
             }
         }
 
         public static void Import(App app)
         {
-            using (var d = new OpenFileDialog { Title = "Open a GlassDesk layout", Filter = "GlassDesk layout (*.glassdesk)|*.glassdesk|All files|*.*" })
+            using (var d = new OpenFileDialog { Title = "Open an Ordo layout", Filter = "Ordo layout (*.glassdesk)|*.glassdesk|All files|*.*" })
             {
                 if (d.ShowDialog() != DialogResult.OK) return;
                 string text;
-                try { text = File.ReadAllText(d.FileName); } catch (Exception ex) { MessageBox.Show("Couldn't open the file (" + ex.Message + ").", "GlassDesk"); return; }
+                try { text = File.ReadAllText(d.FileName); } catch (Exception ex) { MessageBox.Show("Couldn't open the file (" + ex.Message + ").", App.ProductName); return; }
                 if (!text.StartsWith(Header) && text.IndexOf("StartWithWindows=", StringComparison.Ordinal) < 0)
-                { MessageBox.Show("That doesn't look like a GlassDesk layout file.", "GlassDesk"); return; }
-                if (MessageBox.Show("Replace your current fences, rules, widgets and look with this layout?\n\nYour current setup is backed up first, so you can go back.", "GlassDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                { MessageBox.Show("That doesn't look like an Ordo layout file.", App.ProductName); return; }
+                if (MessageBox.Show("Replace your current fences, rules, widgets and look with this layout?\n\nYour current setup is backed up first, so you can go back.", App.ProductName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 try
                 {
                     Snapshot("before-import");
@@ -110,7 +110,7 @@ namespace GlassDesk
                     File.WriteAllText(SettingsFile, string.Join("\r\n", lines.ToArray()), System.Text.Encoding.UTF8);
                     app.ReloadSettings();
                 }
-                catch (Exception ex) { MessageBox.Show("Couldn't load the layout (" + ex.Message + ").", "GlassDesk"); }
+                catch (Exception ex) { MessageBox.Show("Couldn't load the layout (" + ex.Message + ").", App.ProductName); }
             }
         }
 
@@ -165,7 +165,7 @@ namespace GlassDesk
 
         public static readonly Look[] All =
         {
-            L("glassdesk", "GlassDesk", "Frosted navy glass with a soft glow", 0x7C9CFF, 0x1A2140, 0x0C1022, 0xFFFFFF, 0xECF0FA, 0xB06CFF, "Dark", 45, 18),
+            L("glassdesk", App.ProductName, "Frosted navy glass with a soft glow", 0x7C9CFF, 0x1A2140, 0x0C1022, 0xFFFFFF, 0xECF0FA, 0xB06CFF, "Dark", 45, 18),
             new Look { Id = "clean", Name = "Clean", Desc = "Bright, flat and rounded", Accent = C(0x007AFF), DarkTop = C(0x1C1C1E), DarkBottom = C(0x1C1C1E),
                        LightTop = C(0xFFFFFF), LightBottom = C(0xFFFFFF), Solid = true, Flat = true, Mode = "Auto", Tint = 95, Radius = 22 },
             L("midnight", "Midnight", "Deep violet glass", 0xA78BFA, 0x241446, 0x0E0820, 0xF4EEFF, 0xE4DAFA, 0xFF6FA8, "Dark", 50, 16),
