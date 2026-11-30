@@ -14,6 +14,7 @@ namespace GlassDesk
         public bool StartWithWindows = true;
         public bool Hotkey = true;               // Ctrl + Alt + G shows / hides everything
         public bool LockPositions = false;
+        public readonly HashSet<string> LockedPanels = new HashSet<string>();
         public bool KeepBehindWindows = true;
         public bool SingleClickOpen = false;
         public bool Stacks = true;
@@ -41,7 +42,7 @@ namespace GlassDesk
 
         // Widgets
         public bool ShowClock = true, ShowSeconds = false, Clock24 = true;
-        public string ClockStyle = "photo";     // photo / mine (your own photos) / drawn / off
+        public string ClockStyle = "off";       // photo / mine (your own photos) / drawn / off
         public string ClockPhotos = "";         // the folder of your own clock photos
         public string Language = "auto";      // auto = the Windows display language   // photo, drawn or off
         public bool ShowSystem = true, ShowCalendar = true, ShowNotes = true;
@@ -68,6 +69,7 @@ namespace GlassDesk
 
         // Organizer
         public bool ShowFences = true, HideEmptyFences = true, HideDesktopIcons = true;
+        public bool OrganizerSetupDone;
         public Dictionary<string, bool> Categories = new Dictionary<string, bool>();
         public List<string> FolderFences = new List<string>();
         public List<string> CustomFences = new List<string>();     // ids of fences you made yourself
@@ -103,7 +105,9 @@ namespace GlassDesk
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassDesk"); }
         }
-        static string FilePath { get { return Path.Combine(Folder, "settings.ini"); } }
+        readonly string filePath;
+        public Settings() : this(Path.Combine(Folder, "settings.ini")) { }
+        Settings(string path) { filePath = path; }
 
         bool startupV2, iconsV2, glassV2, lookSeen, anyKey;
 
@@ -111,11 +115,16 @@ namespace GlassDesk
 
         public static Settings Load()
         {
-            var s = new Settings();
+            return Load(Path.Combine(Folder, "settings.ini"));
+        }
+
+        internal static Settings Load(string path)
+        {
+            var s = new Settings(path);
             try
             {
-                if (!File.Exists(FilePath)) return s;
-                foreach (string raw in File.ReadAllLines(FilePath, Encoding.UTF8))
+                if (!File.Exists(path)) return FirstRun(path);
+                foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
                 {
                     int eq = raw.IndexOf('=');
                     if (eq <= 0) continue;
@@ -136,6 +145,18 @@ namespace GlassDesk
             if (s.anyKey && !s.lookSeen) s.Look = "classic";   // 1.8: people updating keep the look they had
             if (Themes.Find(s.Look) == null) s.Look = "glassdesk";
             return s;
+        }
+
+        static Settings FirstRun(string path)
+        {
+            return new Settings(path) {
+                StartWithWindows = false, ShowFences = false, HideDesktopIcons = false, AutoUpdate = false,
+                ShowClock = false, ShowNotes = false, DoubleClickHide = false,
+                ShowSystem = false, ShowCalendar = false, ShowWeather = false, ShowTodo = false,
+                ShowCountdown = false, ShowQuote = false, ShowMusic = false, ShowGitHub = false,
+                ShowNetwork = false, ShowFocus = false, ShowDay = false, ShowClip = false, ShowQuick = false,
+                NotesText = ""
+            };
         }
 
         static bool B(string v) { return v.Trim() == "1"; }
@@ -192,6 +213,7 @@ namespace GlassDesk
                 case "ShowNotes": ShowNotes = B(v); return;
                 case "NotesText": NotesText = Unesc(v); return;
                 case "ShowFences": ShowFences = B(v); return;
+                case "OrganizerSetupDone": OrganizerSetupDone = B(v); return;
                 case "HideEmptyFences": HideEmptyFences = B(v); return;
                 case "HideDesktopIcons": HideDesktopIcons = B(v); return;
                 case "LowPower": LowPower = B(v); return;
@@ -253,6 +275,7 @@ namespace GlassDesk
             else if (k.StartsWith("ficon.")) FenceIcons[k.Substring(6)] = v.Trim();
             else if (k.StartsWith("fauto.")) { if (B(v)) AutoHide.Add(k.Substring(6)); }
             else if (k.StartsWith("col.")) { if (B(v)) Collapsed.Add(k.Substring(4)); }
+            else if (k.StartsWith("locked.")) { if (B(v)) LockedPanels.Add(k.Substring(7)); }
             else if (k.StartsWith("title.")) Titles[k.Substring(6)] = Unesc(v);
             else if (k.StartsWith("wsize.")) { string z = v.Trim().ToLowerInvariant(); if (z == "small" || z == "medium" || z == "large") WidgetSizes[k.Substring(6)] = z; }
             else if (k.StartsWith("zoom.")) WidgetZoom[k.Substring(5)] = Math.Max(60, Math.Min(220, I(v)));
@@ -277,11 +300,11 @@ namespace GlassDesk
             }
         }
 
-        public void Save()
+        public void Save(bool reportFailure = false)
         {
             try
             {
-                Directory.CreateDirectory(Folder);
+                Directory.CreateDirectory(Path.GetDirectoryName(filePath));
                 var sb = new StringBuilder();
                 Action<string, string> w = (k, v) => sb.Append(k).Append('=').Append(v).Append("\r\n");
                 Func<bool, string> b = x => x ? "1" : "0";
@@ -294,6 +317,7 @@ namespace GlassDesk
                 w("ShowSystem", b(ShowSystem)); w("ShowCalendar", b(ShowCalendar)); w("ShowNotes", b(ShowNotes));
                 w("NotesText", Esc(NotesText));
                 w("ShowFences", b(ShowFences)); w("HideEmptyFences", b(HideEmptyFences)); w("HideDesktopIcons", b(HideDesktopIcons));
+                w("OrganizerSetupDone", b(OrganizerSetupDone));
                 w("LowPower", b(LowPower)); w("PauseFullscreen", b(PauseFullscreen)); w("TrimMemory", b(TrimMemory));
                 w("ShowWeather", b(ShowWeather)); w("WeatherScene", b(WeatherScene)); w("WeatherF", b(WeatherF)); w("WeatherCity", Esc(WeatherCity)); w("WeatherPlace", Esc(WeatherPlace));
                 if (!double.IsNaN(WeatherLat)) { w("WeatherLat", WeatherLat.ToString("R", CultureInfo.InvariantCulture)); w("WeatherLon", WeatherLon.ToString("R", CultureInfo.InvariantCulture)); }
@@ -319,6 +343,7 @@ namespace GlassDesk
                 int pn = 0;
                 foreach (var kv in Pins) w("pin." + (pn++), kv.Value + "|" + Esc(kv.Key));
                 foreach (string c in Collapsed) w("col." + c, "1");
+                foreach (string id in LockedPanels) w("locked." + id, "1");
                 foreach (var kv in Titles) w("title." + kv.Key, Esc(kv.Value));
                 foreach (var kv in WidgetSizes) w("wsize." + kv.Key, kv.Value);
                 foreach (var kv in WidgetZoom) if (kv.Value != 100) w("zoom." + kv.Key, kv.Value.ToString(CultureInfo.InvariantCulture));
@@ -330,12 +355,12 @@ namespace GlassDesk
                         w("lay." + lay.Key + "." + kv.Key, string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3}", kv.Value.X, kv.Value.Y, kv.Value.Width, kv.Value.Height));
                 foreach (var kv in Positions)
                     w("pos." + kv.Key, string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3}", kv.Value.X, kv.Value.Y, kv.Value.Width, kv.Value.Height));
-                string tmp = FilePath + ".tmp";
+                string tmp = filePath + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);
-                if (File.Exists(FilePath)) File.Delete(FilePath);
-                File.Move(tmp, FilePath);
+                if (File.Exists(filePath)) File.Replace(tmp, filePath, null);
+                else File.Move(tmp, filePath);
             }
-            catch { }
+            catch { if (reportFailure) throw; }
         }
     }
 
@@ -359,49 +384,21 @@ namespace GlassDesk
 
         public static Theme From(Settings s, float dpiScale)
         {
-            var t = new Theme();
-            t.Dark = s.Theme == "Dark" || (s.Theme == "Auto" && !Native.AppsUseLightTheme());
-            t.Scale = dpiScale * s.UiScale / 100f;
-            t.Accent = s.Accent;
-            int a = (int)(255 * s.Opacity / 100f);
-            if (s.GlassStyle == "transparent") a = (int)(a * 0.3f);
-            if (s.GlassStyle == "liquid") a = (int)(a * 0.15f);   // liquid glass is clear: the bending does the work   // see-through: only a whisper of tint
-            var look = Themes.Find(s.Look) ?? Themes.Find("classic");
-            t.LookId = look.Id; t.Solid = look.Solid; t.Flat = look.Flat; t.Neon = look.Neon;
-            if (t.Solid) a = 255;
-            Color top = t.Dark ? look.DarkTop : look.LightTop, bot = t.Dark ? look.DarkBottom : look.LightBottom;
-            // tinted looks carry a little of their color even when the tint slider is low
-            int a2 = look.Id == "classic" || t.Solid ? a : Math.Min(255, a + 40);
-            t.TintTop = Color.FromArgb(a2, top); t.TintBottom = Color.FromArgb(a2, bot);
-            if (look.Glow) { t.Glow = Color.FromArgb(t.Dark ? 92 : 54, s.Accent); t.Glow2 = look.Glow2.IsEmpty ? Color.Empty : Color.FromArgb(t.Dark ? 52 : 36, look.Glow2); }
-            if (t.Dark)
+            bool dark = s.Theme == "Dark" || (s.Theme != "Light" && !Native.AppsUseLightTheme());
+            string font = Lang.Font(Pick("Segoe UI Variable Text", "Segoe UI", "DejaVu Sans"));
+            Color surface = Design.Gray(dark ? 22 : 255);
+            return new Theme
             {
-                t.Tint = Color.FromArgb(a, 18, 20, 28);
-                t.Text = Color.FromArgb(240, 244, 246, 252);
-                t.SubText = Color.FromArgb(150, 220, 226, 240);
-                t.Border = Color.FromArgb(55, 255, 255, 255);
-                t.Hover = Color.FromArgb(34, 255, 255, 255);
-                t.Track = Color.FromArgb(40, 255, 255, 255);
-            }
-            else
-            {
-                t.Tint = Color.FromArgb(a, 248, 249, 252);
-                t.Text = Color.FromArgb(240, 18, 20, 28);
-                t.SubText = Color.FromArgb(160, 40, 46, 60);
-                t.Border = Color.FromArgb(70, 255, 255, 255);
-                t.Hover = Color.FromArgb(28, 0, 0, 0);
-                t.Track = Color.FromArgb(30, 0, 0, 0);
-            }
-            if (t.Solid)
-            {
-                t.Border = t.Dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(22, 0, 0, 0);
-                t.SubText = t.Dark ? Color.FromArgb(255, 152, 152, 158) : Color.FromArgb(255, 110, 110, 116);
-            }
-            if (look.Id == "paper") { t.Text = t.Dark ? Color.FromArgb(245, 238, 232, 220) : Color.FromArgb(245, 46, 40, 32); }
-            t.Tint = t.TintTop;
-            t.FontName = Lang.Font(Pick("Segoe UI", "DejaVu Sans"));
-            t.DisplayFont = Lang.Font(Pick("Segoe UI", "DejaVu Sans"));
-            return t;
+                Dark = dark,
+                Scale = dpiScale * s.UiScale / 100f,
+                Solid = true, Flat = true, LookId = "monochrome",
+                FontName = font, DisplayFont = font,
+                Text = Design.Gray(dark ? 246 : 20), SubText = Design.Gray(dark ? 171 : 90),
+                Accent = Design.Gray(dark ? 243 : 22),
+                Tint = surface, TintTop = surface, TintBottom = surface,
+                Border = Design.Gray(dark ? 60 : 218),
+                Hover = Design.Gray(dark ? 43 : 239), Track = Design.Gray(dark ? 57 : 227)
+            };
         }
 
         /// <summary>The macOS widget look: solid rounded cards, SF-style type and system colors.</summary>

@@ -1,4 +1,33 @@
 # GlassDesk translation: English<TAB>translation. \n = new line. Missing lines stay in English.
+GlassDesk settings	GlassDesk 桌面整理设置
+Desktop organizer settings	桌面整理设置
+Light, dark, or follow the Windows setting.	选择浅色、深色，或跟随 Windows 设置。
+Auto	跟随系统
+Light	浅色
+Dark	深色
+Fence size	盒子尺寸
+Lock fence position and size	锁定盒子位置与尺寸
+1 item	1 项
+Add rule	添加规则
+Use * for anything: *.pdf, Screenshot*, *homework*. Plain words match any name containing them.	* 匹配任意字符。例如 *.pdf、截图* 或 *合同*。直接输入关键词可匹配包含它的文件名。
+Switch to grouped icons. Files keep their paths. Unticked items appear in Unsorted.	应用后桌面将显示分组，文件位置不变。未勾选的项目将显示在「待整理」中。
+{0} categories · {1} items · {2} unsorted	{0} 类 · {1} 项 · {2} 项待整理
+Desktop view	桌面视图
+Grouped view	正在使用分组桌面
+Windows desktop	正在使用 Windows 桌面
+Windows icons and groups are both visible	当前同时显示原图标与分组
+Preview categories before switching. Files stay in their original locations.	先预览，再切换为分组显示。文件保留在原位置。
+Use Windows desktop	切回 Windows 桌面
+Close desktop file groups and restore the Windows icon view.	收起桌面文件分组，恢复系统图标。保留整理规则。
+Windows did not confirm that desktop icons are visible. Try restoring them again.	Windows 尚未确认桌面图标已显示，盒子会继续保留。请再试一次。
+Desktop context menu	桌面右键入口
+Open settings from the desktop. On Windows 11, choose Show more options.	从桌面空白处右键打开设置。Windows 11 请选「显示更多选项」。
+Fence template	盒子模板
+Create a fence with a name and file matching rules from a JSON file.	从 JSON 文件创建盒子，并按模板中的规则整理桌面文件。
+Import template…	导入模板…
+Fence template is too large.	分组模板文件过大。
+Invalid fence template. Check version, kind, title and masks.	模板格式有误，请检查 version、kind、title 和 masks。
+Invalid file name rule in template.	模板中的文件名匹配规则无效。
 Stack with	堆叠到
 Next in stack	堆叠中的下一个
 Take out of stack	从堆叠中取出
@@ -9,7 +38,7 @@ Show	显示
 Hide	隐藏
  panels    Ctrl+Alt+G	 面板    Ctrl+Alt+G
 Find on desktop…    Ctrl+Alt+F	在桌面上查找…    Ctrl+Alt+F
-New fence…	新建分区…
+New fence…	新建盒子…
 Add a rule…	添加规则…
 Edit note	编辑便签
 Organize desktop…	整理桌面…
@@ -65,10 +94,10 @@ Icon size	图标大小
 Stop rolling up by itself	停止自动收起
 Roll up until I point at it	收起，鼠标指向时展开
 Sort by	排序方式
-Add a rule for this fence…	为此分区添加规则…
+Add a rule for this fence…	为此盒子添加规则…
 Open folder	打开文件夹
-Remove this fence	移除此分区
-Delete this fence	删除此分区
+Remove this fence	解除映射
+Delete this fence	解散盒子
 Open Desktop folder	打开桌面文件夹
 Hide this category	隐藏此类别
 Enter to copy	按 Enter 复制
@@ -106,7 +135,7 @@ MUSIC	音乐
 Ticked files go into their fence. Unticked files go to an "Unsorted" fence.	勾选的文件放入对应分区，未勾选的文件放入“未分类”分区。
 Cancel	取消
 Start organizing · 	开始整理 · 
-Desktop organizer	桌面整理工具
+Desktop organizer	桌面整理
 show / hide panels	显示 / 隐藏面板
 General	常规
 Language	语言
@@ -182,10 +211,10 @@ Hide empty fences	隐藏空分区
 Hide Windows desktop icons	隐藏 Windows 桌面图标
 Stack similar files	堆叠同类文件
 Preview…	预览…
-Your fences	你的分区
+Your fences	自定义盒子
 Rename	重命名
 Delete	删除
-New fence	新建分区
+New fence	新建盒子
 Rules	规则
 Add a rule	添加规则
 Add rule…	添加规则…
@@ -198,7 +227,7 @@ Into a folder	拖入文件夹
 From / to File Explorer	从 / 到文件资源管理器
 Recycle Bin	回收站
 Categories	类别
-Folder fences	文件夹分区
+Folder fences	映射盒子
 Remove	移除
 Add a folder	添加文件夹
 Add folder…	添加文件夹…
@@ -275,9 +304,10 @@ Other files	其他文件
 medium	中
 Can't reach the weather service – trying again in a minute	无法连接天气服务 – 一分钟后重试
 The weather service sent something unexpected	天气服务返回了异常数据
-Unsorted	未分类
+Unsorted	待整理
+Restore	恢复
 How GlassDesk starts and behaves.	GlassDesk 如何启动和运行。
-Launch GlassDesk automatically when you sign in	登录时自动启动 GlassDesk
+Launch GlassDesk automatically when you sign in	登录 Windows 后自动启动。
 Press Ctrl + Alt + G to show or hide every panel	按 Ctrl + Alt + G 显示或隐藏所有面板
 Press Ctrl + Alt + F to find anything on your desktop	按 Ctrl + Alt + F 在桌面上查找任何内容
 Stop panels from being moved or resized by accident	防止面板被意外移动或调整大小
@@ -324,7 +354,7 @@ Only show a fence when it has something in it	分区里有内容时才显示
 Recommended: the fences replace the normal icons, so nothing overlaps	推荐：分区代替普通图标，不会重叠
 4 or more files of the same type become one stack — click it to open	4 个及以上同类文件合成一个堆叠 — 点击打开
 See where every file goes and pick which ones to sort	查看每个文件的去向，并选择要整理的文件
-Make your own fence, then drag icons into it	创建你自己的分区，然后把图标拖进去
+Make your own fence, then drag icons into it	创建盒子后，可将桌面图标拖入。
 For example: *.pdf goes to School, Screenshot* goes to Images	例如：*.pdf 放入“学校”，Screenshot* 放入“图片”
 Press Ctrl + Alt + F, type a few letters and press Enter to open	按 Ctrl + Alt + F，输入几个字母，按 Enter 打开
 Right-click a fence's title and choose Sort by: name, type, date or size	右键单击分区标题，选择排序方式：名称、类型、日期或大小
@@ -532,3 +562,11 @@ Now	现在
 No more events today	今天没有更多活动
 Small, Medium and Large	小、中、大
 Right-click a widget or a fence and pick a size, like widgets on an iPhone.	右键点击小组件或围栏并选择大小，就像 iPhone 小组件一样。
+Rename fence	重命名盒子
+Go to this fence	归入盒子
+Choose a folder to show as a fence	选择要映射的文件夹
+{0} items	{0} 项
+Goes to {0}	归入 {0}
+Files whose name matches	匹配文件名
+go to this fence	归入盒子
+Drop to stack	松开以合并标签

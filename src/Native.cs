@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 
 namespace GlassDesk
 {
+    internal enum DesktopIconResult { Unconfirmed, AlreadyMatched, Changed }
+
     internal static class Native
     {
         public static readonly bool IsWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
@@ -116,7 +118,10 @@ namespace GlassDesk
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int mode);
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
         [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr rgn, uint flags);
         /// <summary>Changes a scrolled panel's position with drawing switched off, then repaints it all at once.
         /// Windows otherwise copies the old pixels up and down while scrolling, which leaves smeared, doubled rows.</summary>
@@ -168,17 +173,34 @@ namespace GlassDesk
             }
             catch { return false; }
         }
-        public static void SetDesktopIconsVisible(bool visible)
+        public static bool? GetDesktopIconsVisible()
         {
-            if (!IsWindows) return;
+            if (!IsWindows) return null;
             try
             {
                 IntPtr defView;
                 IntPtr lv = DesktopListView(out defView);
-                if (lv == IntPtr.Zero) return;
-                if (IsWindowVisible(lv) != visible) SendMessage(defView, 0x111, new IntPtr(0x7402), IntPtr.Zero); // toggle
+                return lv == IntPtr.Zero ? (bool?)null : IsWindowVisible(lv);
             }
-            catch { }
+            catch { return null; }
+        }
+
+        public static DesktopIconResult SetDesktopIconsVisible(bool visible)
+        {
+            if (!IsWindows) return DesktopIconResult.Unconfirmed;
+            try
+            {
+                IntPtr defView;
+                IntPtr lv = DesktopListView(out defView);
+                if (lv == IntPtr.Zero) return DesktopIconResult.Unconfirmed;
+                if (IsWindowVisible(lv) == visible) return DesktopIconResult.AlreadyMatched;
+
+                const uint command = 0x111, blockAndAbortIfHung = 0x0003;
+                UIntPtr result;
+                SendMessageTimeout(defView, command, new IntPtr(0x7402), IntPtr.Zero, blockAndAbortIfHung, 500, out result);
+                return GetDesktopIconsVisible() == visible ? DesktopIconResult.Changed : DesktopIconResult.Unconfirmed;
+            }
+            catch { return DesktopIconResult.Unconfirmed; }
         }
 
         // ---------- System info (very cheap calls) ----------

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "kind": "fence",
+  "title": "桌面截图",
+  "masks": ["截图*.png", "截图*.jpg", "Screenshot*.png"]
+}

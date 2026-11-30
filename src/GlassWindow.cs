@@ -16,15 +16,7 @@ namespace GlassDesk
     {
         public static GraphicsPath Round(RectangleF r, float radius)
         {
-            var p = new GraphicsPath();
-            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
-            if (d <= 0.5f) { p.AddRectangle(r); return p; }
-            p.AddArc(r.X, r.Y, d, d, 180, 90);
-            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
+            return Design.Outline(r, radius);
         }
         /// <summary>A soft round glow: color at the center fading to nothing at the edge.</summary>
         public static void Glow(Graphics g, PointF c, float radius, Color color)
@@ -166,29 +158,9 @@ namespace GlassDesk
         public void ApplyStyle()
         {
             if (!Native.IsWindows || !IsHandleCreated) return;
-            SetGlass(false);
-            UpdateRegion();
             Native.SetOwner(Handle, Cfg.KeepBehindWindows ? Native.DesktopOwner() : IntPtr.Zero);
             if (Cfg.KeepBehindWindows)
                 Native.SetWindowPos(Handle, Native.HWND_BOTTOM, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
-        }
-
-        /// <summary>With glass on, the window is cut to the panel's rounded shape so the blur doesn't show past the corners.</summary>
-        void UpdateRegion()
-        {
-            if (!Native.IsWindows || !IsHandleCreated) return;
-            // no window cut-out any more: our blur is drawn inside the panel's own rounded shape
-            Native.SetWindowRgn(Handle, IntPtr.Zero, true);
-        }
-
-        /// <summary>Windows draws the real blur of whatever is behind the panel; we only paint tint, light and grain on top.
-        /// While a panel is being dragged, acrylic is swapped for the lighter blur because acrylic lags when moved.</summary>
-        void SetGlass(bool moving)
-        {
-            int mode = 0;    // Windows' blur stays off; it didn't show on many PCs. See Backdrop.cs.
-            Color c = T.Dark ? Color.FromArgb(18, 20, 28) : Color.FromArgb(242, 244, 248);
-            int tint = (0x30 << 24) | (c.B << 16) | (c.G << 8) | c.R;
-            Native.SetGlass(Handle, mode, tint);
         }
 
         int lastMoveDraw;
@@ -197,34 +169,9 @@ namespace GlassDesk
         public bool LiquidOn { get { return MacLook || Cfg.GlassStyle == "liquid" && !App.Theme.Solid; } }
 
         /// <summary>Paints the matching piece of the blurred wallpaper inside the panel: the actual glass blur.</summary>
-        void DrawBackdrop(Graphics g, GraphicsPath path) { DrawBackdrop(g, path, false); }
-        /// <summary>The blurred wallpaper behind the panel; <paramref name="always"/> draws it even when the glass style has no blur.</summary>
-        protected void DrawBackdrop(Graphics g, GraphicsPath path, bool always)
-        {
-            if (!always && !UsesBackdrop) return;
-            if (always && T.Solid && !MacLook) return;
-            try
-            {
-                Rectangle scr = App.Preview ? new Rectangle(0, 0, 1920, 1080) : Screen.FromRectangle(PanelBounds).Bounds;
-                Bitmap blur = Backdrop.For(scr, MacLook ? 3 : T.LookId == "acrylic" ? 3 : Cfg.GlassStyle == "frosted" ? 2 : 1);
-                var src = new Rectangle(Left + Panel.X - scr.X, Top + Panel.Y - scr.Y, Panel.Width, Panel.Height);
-                var st = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.DrawImage(blur, new Rectangle(Panel.X, Panel.Y, Panel.Width, Panel.Height), src, GraphicsUnit.Pixel);
-                g.Restore(st);
-            }
-            catch (Exception ex) { Program.Log(ex); }
-        }
-
-        /// <summary>A color washed over the glass; fences can have their own.</summary>
-        protected virtual Color PanelColor { get { return Color.Empty; } }
-
-        // ---------------- painting ----------------
         protected abstract void PaintContent(Graphics g);
-        /// <summary>True when this panel uses the macOS widget look instead of glass.</summary>
         protected virtual bool MacLook { get { return false; } }
-        protected float PanelRadius { get { return MacLook ? 22 : Cfg.Radius; } }
+        protected float PanelRadius { get { return Design.PanelRadius; } }
         /// <summary>The card behind a macOS-style widget; the weather widget paints a sky instead.</summary>
         protected virtual void PaintMacBack(Graphics g, GraphicsPath path, RectangleF pr)
         {
@@ -295,27 +242,24 @@ namespace GlassDesk
             foreach (var m in members) want += Math.Min(T.Sf(150), g.MeasureString(m.Value, f).Width + T.Sf(18)) + T.Sf(6);
             float squeeze = want > area.Width ? area.Width / want : 1f;
             var sf = new StringFormat(Gfx.Center) { Trimming = StringTrimming.EllipsisCharacter };
-            RectangleF curR = RectangleF.Empty, fromR = RectangleF.Empty;
+            RectangleF curR = RectangleF.Empty;
             foreach (var m in members)
             {
                 float tw = Math.Min(T.Sf(150), g.MeasureString(m.Value, f).Width + T.Sf(18)) * squeeze;
                 var tr = new RectangleF(x, ty, tw, th);
-                Gfx.FillRound(g, T.Hover, tr, th / 2);
+                Gfx.FillRound(g, T.Hover, tr, T.Sf(Design.ControlRadius));
                 if (m.Key == Id) curR = tr;
-                if (m.Key == animFrom) fromR = tr;
                 tabRects.Add(new KeyValuePair<RectangleF, string>(tr, m.Key));
                 x += tw + T.Sf(6) * squeeze;
             }
-            // the highlight glides from the tab you came from to the one you picked
-            float p = AnimProgress;
-            if (p < 1f && !fromR.IsEmpty && !curR.IsEmpty)
-            {
-                float e = Ease(p);
-                curR = new RectangleF(fromR.X + (curR.X - fromR.X) * e, curR.Y, fromR.Width + (curR.Width - fromR.Width) * e, curR.Height);
-            }
-            if (!curR.IsEmpty) Gfx.FillRound(g, Gfx.WithAlpha(T.Accent, T.Dark ? 110 : 80), curR, th / 2);
+            if (!curR.IsEmpty) Gfx.FillRound(g, T.Accent, curR, T.Sf(Design.ControlRadius));
             foreach (var t in tabRects)
-                using (var b = new SolidBrush(t.Value == Id ? T.Text : T.SubText)) g.DrawString(members.Find(mm => mm.Key == t.Value).Value, f, b, RectangleF.Inflate(t.Key, -T.Sf(6), 0), sf);
+            {
+                Color ink = t.Value == Id ? (T.Dark ? Design.Gray(18) : Color.White) : T.Text;
+                using (var b = new SolidBrush(ink))
+                    g.DrawString(members.Find(mm => mm.Key == t.Value).Value, f, b, RectangleF.Inflate(t.Key, -T.Sf(4), 0), sf);
+            }
+            sf.Dispose();
             return true;
         }
 
@@ -332,7 +276,7 @@ namespace GlassDesk
                 var f = Gfx.F(T.FontName, T.Sf(13), FontStyle.Bold);
                 var lr = new RectangleF(Panel.X + Panel.Width / 2f - T.Sf(80), Panel.Y + Panel.Height / 2f - T.Sf(17), T.Sf(160), T.Sf(34));
                 Gfx.FillRound(g, T.Accent, lr, T.Sf(17));
-                using (var b = new SolidBrush(Color.White)) g.DrawString("Drop to stack", f, b, lr, Gfx.Center);
+                using (var b = new SolidBrush(T.Dark ? Design.Gray(18) : Color.White)) g.DrawString(Lang.L("Drop to stack"), f, b, lr, Gfx.Center);
             }
         }
 
@@ -379,13 +323,6 @@ namespace GlassDesk
             {
                 Gfx.Setup(g);
                 g.Clear(Color.Transparent);
-                float ps = PressScale;
-                if (ps != 1f)
-                {
-                    // the press bounce: everything shrinks around the middle and springs back
-                    float cx = Panel.X + Panel.Width / 2f, cy = Panel.Y + Panel.Height / 2f;
-                    g.TranslateTransform(cx, cy); g.ScaleTransform(ps, ps); g.TranslateTransform(-cx, -cy);
-                }
                 DrawChrome(g);
                 float t = AnimProgress;
                 if (RolledUp) PaintRolled(g);
@@ -421,8 +358,7 @@ namespace GlassDesk
                     }
                 }
                 PaintOverlay(g);
-                DrawShimmer(g);
-                if (Resizable && (hoverPanel || resizing) && !Cfg.LockPositions) DrawGrip(g);
+                if (Resizable && (hoverPanel || resizing) && !LayoutLocked) DrawGrip(g);
             }
             return bmp;
         }
@@ -445,220 +381,41 @@ namespace GlassDesk
             }
         }
 
-        void DrawMacChrome(Graphics g, float r)
-        {
-            // a soft drop shadow, then the solid card: no tint, light or rim, like macOS widgets
-            for (int i = pad; i >= 1; i--)
-            {
-                float f = 1f - (float)i / Math.Max(1, pad);
-                var rr = new RectangleF(Panel.X - i * 0.6f, Panel.Y - i * 0.6f + T.Sf(4), Panel.Width + i * 1.2f, Panel.Height + i * 1.2f);
-                using (var p = Gfx.Round(rr, r + i * 0.6f)) using (var pen = new Pen(Color.FromArgb((int)(f * f * (40 + 20 * hover)), 0, 0, 0), 1.4f))
-                    g.DrawPath(pen, p);
-            }
-            var pr = new RectangleF(Panel.X, Panel.Y, Panel.Width, Panel.Height);
-            if (pr.Width < 4 || pr.Height < 4) return;
-            using (var path = Gfx.Round(pr, r))
-            {
-                var st = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                PaintMacBack(g, path, pr);
-                g.Restore(st);
-            }
-        }
-
-        /// <summary>Glass style "Liquid glass" for every panel (fences too): the wallpaper bent through clear glass.</summary>
-        void DrawLiquidChrome(Graphics g, RectangleF pr, float r)
-        {
-            using (var path = Gfx.Round(pr, r))
-            {
-                var st = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                LiquidBack(g);
-                using (var b = new SolidBrush(LiquidTint)) g.FillPath(b, path);
-                if (!PanelColor.IsEmpty) using (var b = new SolidBrush(Color.FromArgb(T.Dark ? 40 : 34, PanelColor))) g.FillPath(b, path);
-                if (liquid.Light != null) g.DrawImageUnscaled(liquid.Light, Panel.X, Panel.Y);
-                g.Restore(st);
-                if (hover > 0.01f) using (var pen = new Pen(Color.FromArgb((int)(70 * hover), T.Accent), T.Sf(1.4f))) g.DrawPath(pen, path);
-            }
-        }
-
-        // ================= liquid glass, the Apple ideas =================
-
-        // ---- 2. press: the glass squishes a little, springs back, and a shimmer sweeps across ----
-        int pressStart = -100000;
-        System.Windows.Forms.Timer pressTimer;
-        const int PressMs = 650;
-        float PressT { get { return (Environment.TickCount - pressStart) / 1000f; } }
-        bool Pressing { get { return Environment.TickCount - pressStart < PressMs; } }
-        void StartPress()
-        {
-            if (!LiquidOn || !Smooth) return;
-            pressStart = Environment.TickCount;
-            if (pressTimer == null)
-            {
-                pressTimer = new System.Windows.Forms.Timer { Interval = 15 };
-                pressTimer.Tick += delegate { if (!Pressing) pressTimer.Stop(); Redraw(); };
-            }
-            pressTimer.Start();
-        }
-        float PressScale { get { if (!Pressing) return 1f; float t = PressT; return 1f - 0.032f * (float)(Math.Exp(-5.5 * t) * Math.Cos(2 * Math.PI * 2.3 * t)); } }
-        void DrawShimmer(Graphics g)
-        {
-            if (!Pressing) return;
-            float t = PressT / (PressMs / 1000f);
-            var pr = new RectangleF(Panel.X, Panel.Y, Panel.Width, Panel.Height);
-            float bw = pr.Width * 0.35f, x = pr.X - bw + (pr.Width + bw * 2) * t;
-            using (var path = Gfx.Round(pr, T.S(PanelRadius)))
-            {
-                var st = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                g.TranslateTransform(x, pr.Y + pr.Height / 2); g.RotateTransform(20);
-                var band = new RectangleF(-bw / 2, -pr.Height, bw, pr.Height * 2);
-                using (var lg = new LinearGradientBrush(new PointF(band.X - 1, 0), new PointF(band.Right + 1, 0), Color.Transparent, Color.Transparent))
-                {
-                    var cb = new ColorBlend(3);
-                    cb.Colors = new[] { Color.FromArgb(0, 255, 255, 255), Color.FromArgb((int)(80 * (1 - t)), 255, 255, 255), Color.FromArgb(0, 255, 255, 255) };
-                    cb.Positions = new[] { 0f, 0.5f, 1f };
-                    lg.InterpolationColors = cb;
-                    g.FillRectangle(lg, band);
-                }
-                g.Restore(st);
-            }
-        }
-
         void DrawChrome(Graphics g)
         {
-            float r = T.S(PanelRadius);
-            if (MacLook) { DrawMacChrome(g, r); return; }
+            var bounds = new RectangleF(Panel.X + 0.5f, Panel.Y + 0.5f, Panel.Width - 1, Panel.Height - 1);
+            if (bounds.Width < 4 || bounds.Height < 4) return;
+            float radius = T.S(PanelRadius);
             if (pad > 0)
-            {
-                for (int i = pad; i >= 1; i--)
+                for (int i = pad; i >= 2; i -= 2)
                 {
-                    float f = 1f - (float)i / pad;
-                    var rr = new RectangleF(Panel.X - i, Panel.Y - i + T.Sf(3), Panel.Width + 2 * i, Panel.Height + 2 * i);
-                    using (var p = Gfx.Round(rr, r + i)) using (var pen = new Pen(Color.FromArgb((int)(f * f * (26 + 16 * hover)), 0, 0, 0), 1.2f))
-                        g.DrawPath(pen, p);
+                    float weight = 1f - (float)i / pad;
+                    var shadow = RectangleF.Inflate(bounds, i / 2f, i / 2f);
+                    shadow.Offset(0, T.Sf(3));
+                    using (var outline = Design.Outline(shadow, radius + i / 2f))
+                    using (var pen = new Pen(Color.FromArgb((int)(24 * weight * weight), Color.Black), 1.5f))
+                        g.DrawPath(pen, outline);
                 }
-            }
-            var pr = new RectangleF(Panel.X, Panel.Y, Panel.Width, Panel.Height);
-            if (pr.Width < 4 || pr.Height < 4) return;
-            if (Cfg.GlassStyle == "liquid" && !T.Solid) { DrawLiquidChrome(g, pr, r); return; }
-            bool glass = Cfg.GlassOn;
-            using (var path = Gfx.Round(pr, r))
-            {
-                // 1. tint: how much the glass colors what's behind it
-                DrawBackdrop(g, path);
-                if (T.TintTop.ToArgb() == T.TintBottom.ToArgb())
-                    using (var b = new SolidBrush(T.TintTop)) g.FillPath(b, path);
-                else
-                    using (var b = new LinearGradientBrush(new PointF(0, pr.Y - 1), new PointF(0, pr.Bottom + 1), T.TintTop, T.TintBottom)) g.FillPath(b, path);
-                if (!T.Glow.IsEmpty || !T.Glow2.IsEmpty)
-                {
-                    var gs = g.Save();
-                    g.SetClip(path, CombineMode.Intersect);
-                    float big = Math.Max(pr.Width, pr.Height);
-                    if (!T.Glow.IsEmpty) Gfx.Glow(g, new PointF(pr.Right - pr.Width * 0.08f, pr.Y - pr.Height * 0.05f), big * 0.75f, T.Glow);
-                    if (!T.Glow2.IsEmpty) Gfx.Glow(g, new PointF(pr.X - pr.Width * 0.05f, pr.Bottom + pr.Height * 0.05f), big * 0.5f, T.Glow2);
-                    g.Restore(gs);
-                }
-                if (!PanelColor.IsEmpty) using (var b = new SolidBrush(Color.FromArgb(T.Dark ? 52 : 44, PanelColor))) g.FillPath(b, path);
-
-                var st = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                // 2. frosted grain, the fine texture real frosted glass has
-                // (grain removed in 1.7.1: it showed up as a grid of little squares)
-
-                // 3. light falling across the pane from the top-left (flat themes skip the glass effects)
-                if (T.Flat) { g.Restore(st); goto rim; }
-                var a = new PointF(pr.X, pr.Y);
-                var z = new PointF(pr.Right + 2, pr.Bottom + 2);
-                using (var lg = new LinearGradientBrush(new PointF(a.X - 2, a.Y - 2), z, Color.White, Color.White))
-                {
-                    lg.WrapMode = WrapMode.TileFlipXY;
-                    var cb = new ColorBlend(4);
-                    cb.Colors = new[] { Color.FromArgb(T.Dark ? 34 : 70, 255, 255, 255), Color.FromArgb(T.Dark ? 10 : 24, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), Color.FromArgb(T.Dark ? 18 : 10, 0, 0, 0) };
-                    cb.Positions = new[] { 0f, 0.22f, 0.5f, 1f };
-                    lg.InterpolationColors = cb;
-                    g.FillPath(lg, path);
-                }
-                g.Restore(st);
-            }
-            rim:
-            // 5. the rim: bright where light hits (top-left and bottom-right corners), faint along the sides
-            var br = new RectangleF(pr.X + 0.6f, pr.Y + 0.6f, pr.Width - 1.2f, pr.Height - 1.2f);
-            if (T.Flat)
-            {
-                return;   // no outline: the panels have no white border
-            }
-            if (T.Neon)
-            {
-                using (var p = Gfx.Round(br, Math.Max(0, r - 0.6f)))
-                {
-                    for (int i = 4; i >= 1; i--)
-                        using (var pen = new Pen(Color.FromArgb(18 * (5 - i), T.Accent), T.Sf(1.2f + i * 1.6f))) g.DrawPath(pen, p);
-                    using (var lg = new LinearGradientBrush(new PointF(br.X, br.Y), new PointF(br.Right, br.Bottom), T.Accent, T.Glow2.IsEmpty ? T.Accent : Color.FromArgb(255, T.Glow2)))
-                    using (var pen = new Pen(lg, T.Sf(1.4f))) g.DrawPath(pen, p);
-                }
-                return;
-            }
-            if (false)   // the white rim around the glass was removed (it read as a border)
-            using (var p = Gfx.Round(br, Math.Max(0, r - 0.6f)))
-            using (var lg = new LinearGradientBrush(new PointF(br.X - 1, br.Y - 1), new PointF(br.Right + 1, br.Bottom + 1), Color.White, Color.White))
-            {
-                lg.WrapMode = WrapMode.TileFlipXY;
-                var cb = new ColorBlend(4);
-                int k = T.Dark ? 1 : 0;
-                cb.Colors = new[] { Color.FromArgb(200 - 20 * k, 255, 255, 255), Color.FromArgb(46, 255, 255, 255), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(130 - 20 * k, 255, 255, 255) };
-                cb.Positions = new[] { 0f, 0.35f, 0.7f, 1f };
-                lg.InterpolationColors = cb;
-                using (var pen = new Pen(lg, T.Sf(1.25f))) g.DrawPath(pen, p);
-            }
-            // hovering: a soft light along the rim in the accent color
-            if (hover > 0.01f)
-                using (var p = Gfx.Round(br, Math.Max(0, r - 0.6f)))
-                using (var pen = new Pen(Color.FromArgb((int)(70 * hover), T.Accent), T.Sf(1.4f))) g.DrawPath(pen, p);
-            // 6. (the white hairline along the top edge was removed with the other white borders)
-            if (false && r < pr.Width / 2 - 2)
-                using (var lg = new LinearGradientBrush(new PointF(pr.X + r, 0), new PointF(pr.Right - r, 0), Color.FromArgb(90, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)))
-                using (var pen = new Pen(lg, 1f))
-                    g.DrawLine(pen, pr.X + r * 0.8f, pr.Y + 1.8f, pr.Right - r, pr.Y + 1.8f);
+            Color line = hover > 0.1f ? Design.Gray(T.Dark ? 102 : 163) : T.Border;
+            Design.Surface(g, bounds, radius, T.Tint, line);
         }
 
-        static Bitmap grainDark, grainLight;
-        /// <summary>A small tile of random light and dark specks, made once and reused everywhere.</summary>
-        static Bitmap Grain(bool dark)
-        {
-            Bitmap b = dark ? grainDark : grainLight;
-            if (b != null) return b;
-            b = new Bitmap(96, 96, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            var rnd = new Random(7);
-            for (int y = 0; y < 96; y++)
-                for (int x = 0; x < 96; x++)
-                {
-                    int v = rnd.Next(256);
-                    int a = (int)(Math.Abs(v - 128) / 128.0 * (dark ? 16 : 12));
-                    b.SetPixel(x, y, v > 128 ? Color.FromArgb(a, 255, 255, 255) : Color.FromArgb(a, 0, 0, 0));
-                }
-            if (dark) grainDark = b; else grainLight = b;
-            return b;
-        }
-
-        // ---- the slide when you switch to this panel in a stack ----
-        int animStartTick, animDir; System.Windows.Forms.Timer animTimer;
-        Bitmap animLayer; string animFrom;
+        int animStartTick, animDir;
+        System.Windows.Forms.Timer animTimer;
+        Bitmap animLayer;
         const int AnimMs = 320;
         /// <summary>Smooth start and stop (ease out, like iOS).</summary>
         protected static float Ease(float t) { t = Math.Max(0, Math.Min(1, t)); return 1f - (float)Math.Pow(1 - t, 4); }
         float AnimProgress { get { if (animTimer == null || !animTimer.Enabled) return 1f; return Math.Min(1f, (Environment.TickCount - animStartTick) / (float)AnimMs); } }
         /// <summary>Content above this line (a fence's title) stays put while the rest slides.</summary>
         protected virtual int AnimTop { get { return Panel.Y; } }
-        public void PlayEnter(int dir, string from)
+        public void PlayEnter(int dir)
         {
             // switching inside a stack has its own slide, so skip the fade-in
             if (fadeTimer != null) fadeTimer.Stop();
             fadeDone = null; fadeAlpha = 255;
             if (IsHandleCreated) Native.SetLayeredAlpha(Handle, 255);
-            animDir = dir >= 0 ? 1 : -1; animStartTick = Environment.TickCount; animFrom = from;
+            animDir = dir >= 0 ? 1 : -1; animStartTick = Environment.TickCount;
             if (animLayer != null) { animLayer.Dispose(); animLayer = null; }
             if (animTimer == null)
             {
@@ -667,7 +424,7 @@ namespace GlassDesk
                 {
                     if (Environment.TickCount - animStartTick >= AnimMs)
                     {
-                        animTimer.Stop(); animFrom = null;
+                        animTimer.Stop();
                         if (animLayer != null) { animLayer.Dispose(); animLayer = null; }
                     }
                     if (Visible) Redraw();
@@ -799,9 +556,11 @@ namespace GlassDesk
         protected virtual void OnRolledClick() { }
         protected virtual void OnHover(Point p) { }
         protected virtual void OnWheel(int delta) { }
+        protected virtual bool OnModifiedWheel(int delta) { return false; }
         protected virtual void OnResized() { }
 
-        protected bool InGrip(Point p) { return ResizeZone(p) != 0; }
+        public bool LayoutLocked { get { return Cfg.LockPositions || Cfg.LockedPanels.Contains(Id); } }
+        protected bool InGrip(Point p) { return !LayoutLocked && ResizeZone(p) != 0; }
 
         /// <summary>Where a resize would start: 1 = right edge, 2 = bottom edge, 3 = bottom-right corner, 0 = not on an edge.</summary>
         protected int ResizeZone(Point p)
@@ -819,11 +578,10 @@ namespace GlassDesk
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left || Cfg.LockPositions) return;
+            if (e.Button != MouseButtons.Left || LayoutLocked) return;
             downScreen = Cursor.Position; downBounds = PanelBounds; downZoom = Zoom;
-            StartPress();
             zone = ResizeZone(e.Location);
-            if (zone != 0) { resizing = true; Capture = true; if (IsHandleCreated) SetGlass(true); }
+            if (zone != 0) { resizing = true; Capture = true; }
             else if (IsDragArea(e.Location)) { armed = true; Capture = true; }
         }
 
@@ -855,12 +613,11 @@ namespace GlassDesk
                 w = Math.Min(w, wa.Right - downBounds.X); h = Math.Min(h, wa.Bottom - downBounds.Y);
                 Size = new Size(w + 2 * pad, h + 2 * pad);
                 Panel = new Rectangle(pad, pad, w, h);
-                UpdateRegion();
                 OnResized();
                 Redraw();
                 return;
             }
-            if (armed && !dragging && (Math.Abs(dx) > 4 || Math.Abs(dy) > 4)) { dragging = true; if (IsHandleCreated) SetGlass(true); }
+            if (armed && !dragging && (Math.Abs(dx) > 4 || Math.Abs(dy) > 4)) dragging = true;
             if (dragging)
             {
                 App.DragOver(this);
@@ -871,7 +628,7 @@ namespace GlassDesk
                 if ((UsesBackdrop || LiquidOn) && Environment.TickCount - lastMoveDraw > 30) { lastMoveDraw = Environment.TickCount; Redraw(); }
                 return;
             }
-            int zn = Cfg.LockPositions ? 0 : ResizeZone(e.Location);
+            int zn = LayoutLocked ? 0 : ResizeZone(e.Location);
             bool g = zn != 0;
             Cursor = zn == 1 ? Cursors.SizeWE : zn == 2 ? Cursors.SizeNS : zn == 3 ? Cursors.SizeNWSE : Cursors.Default;
             if (Resizable && !hoverPanel) { hoverPanel = true; hoverGrip = g; Redraw(); }
@@ -905,7 +662,7 @@ namespace GlassDesk
             base.OnMouseUp(e);
             bool wasMoving = dragging || resizing, wasDragging = dragging;
             if (resizing && ZoomResize) App.SaveZoom(Id, Zoom);
-            if (wasMoving) { App.SavePosition(Id, PanelBounds); if (IsHandleCreated) SetGlass(false); }
+            if (wasMoving) App.SavePosition(Id, PanelBounds);
             armed = dragging = resizing = false;
             Capture = false;
             if (wasDragging) App.DragEnded(this);
@@ -933,16 +690,29 @@ namespace GlassDesk
             OnWheel(e.Delta);
         }
 
-        const int WM_WINDOWPOSCHANGING = 0x46, WM_MOUSEACTIVATE = 0x21;
+        const int WM_WINDOWPOSCHANGING = 0x46, WM_MOUSEACTIVATE = 0x21, WM_MOUSEWHEEL = 0x020A;
+        const int MK_SHIFT = 0x0004, MK_CONTROL = 0x0008;
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == WM_MOUSEACTIVATE) { m.Result = new IntPtr(3); return; } // MA_NOACTIVATE
+            if (m.Msg == WM_MOUSEWHEEL)
+            {
+                long wheel = m.WParam.ToInt64();
+                if ((wheel & (MK_SHIFT | MK_CONTROL)) != 0 && OnModifiedWheel(unchecked((short)(wheel >> 16))))
+                {
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+            }
             if (m.Msg == WM_WINDOWPOSCHANGING && Cfg.KeepBehindWindows && Native.IsWindows && !App.Peeking)
             {
                 var wp = (Native.WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(Native.WINDOWPOS));
-                wp.hwndInsertAfter = Native.HWND_BOTTOM;
-                wp.flags &= ~Native.SWP_NOZORDER;
-                Marshal.StructureToPtr(wp, m.LParam, false);
+                // Moving, resizing or repainting a panel must keep its existing stacking order.
+                if ((wp.flags & Native.SWP_NOZORDER) == 0)
+                {
+                    wp.hwndInsertAfter = Native.HWND_BOTTOM;
+                    Marshal.StructureToPtr(wp, m.LParam, false);
+                }
             }
             base.WndProc(ref m);
         }

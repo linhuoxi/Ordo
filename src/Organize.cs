@@ -47,7 +47,7 @@ namespace GlassDesk
             // header
             using (var b = new SolidBrush(P.Text)) g.DrawString(Lang.L("Organize desktop"), Gfx.F(T.DisplayFont, 24 * k, FontStyle.Bold), b, new RectangleF(Pad, 22 * k, Width - 2 * Pad, 34 * k), Gfx.Left);
             using (var b = new SolidBrush(P.Sub))
-                g.DrawString(Lang.L("Ticked files go into their fence. Unticked files go to an \"Unsorted\" fence."), Gfx.F(T.FontName, 13.5f * k, FontStyle.Regular), b, new RectangleF(Pad, 56 * k, Width - 2 * Pad - 60 * k, 22 * k), Gfx.Left);
+                g.DrawString(Lang.L("Switch to grouped icons. Files keep their paths. Unticked items appear in Unsorted."), Gfx.F(T.FontName, 13.5f * k, FontStyle.Regular), b, new RectangleF(Pad, 56 * k, Width - 2 * Pad - 60 * k, 32 * k), Gfx.Left);
             var cr = new RectangleF(Width - 50 * k, 16 * k, 36 * k, 36 * k);
             Close(g, cr, cr.Contains(mouse)); Hit(cr, delegate { Close(); });
 
@@ -69,28 +69,29 @@ namespace GlassDesk
                 var card = new RectangleF(body.X + col * (cw + gap), colY[col] - scroll, cw, ch);
                 colY[col] += ch + gap;
                 if (card.Bottom < body.Y || card.Y > body.Bottom) continue;
-                Chip(g, card, 14 * k, false);
+                Chip(g, card, Design.CardRadius * k, false);
                 // header: tick-all box, name, count
                 int n = 0; foreach (var it in grp.Items) if (on.Contains(it)) n++;
                 var box = new RectangleF(card.X + 16 * k, card.Y + 18 * k, 20 * k, 20 * k);
                 DrawCheck(g, box, n == grp.Items.Count ? 2 : n > 0 ? 1 : 0, true);
                 var gg = grp;
                 Hit(new RectangleF(card.X, card.Y, card.Width, 52 * k), delegate { bool all = true; foreach (var it in gg.Items) if (!on.Contains(it)) all = false; foreach (var it in gg.Items) { if (all) on.Remove(it); else on.Add(it); } Invalidate(); });
-                using (var b = new SolidBrush(P.Text)) g.DrawString(grp.Title, Gfx.F(T.FontName, 14 * k, FontStyle.Bold), b, new RectangleF(box.Right + 12 * k, card.Y + 12 * k, card.Width - 170 * k, 32 * k), Gfx.Left);
-                string sel = n + " / " + grp.Items.Count + " selected";
-                var pill = new RectangleF(card.Right - 120 * k, card.Y + 16 * k, 104 * k, 24 * k);
-                Gfx.FillRound(g, Gfx.WithAlpha(P.Accent, T.Dark ? 60 : 40), pill, 12 * k);
-                using (var b = new SolidBrush(P.Text)) g.DrawString(sel, Gfx.F(T.FontName, 11 * k, FontStyle.Regular), b, pill, Gfx.Center);
+                using (var b = new SolidBrush(P.Text)) g.DrawString(grp.Title, Gfx.F(T.FontName, 14 * k, FontStyle.Bold), b, new RectangleF(box.Right + 10 * k, card.Y + 12 * k, card.Width - 124 * k, 32 * k), Gfx.Left);
+                string sel = n + " / " + grp.Items.Count;
+                var count = new RectangleF(card.Right - 88 * k, card.Y + 12 * k, 72 * k, 32 * k);
+                using (var b = new SolidBrush(P.Sub)) g.DrawString(sel, Gfx.F(T.FontName, 12 * k, FontStyle.Regular), b, count, Gfx.Right);
                 // tiles
                 float gx = card.X + (card.Width - perRow * tileW) / 2;
-                for (int i = 0; i < grp.Items.Count; i++)
+                float tilesTop = card.Y + 52 * k;
+                int firstRow = Math.Max(0, (int)Math.Floor((body.Top - tilesTop) / tileH));
+                int lastRow = Math.Max(0, (int)Math.Ceiling((body.Bottom - tilesTop) / tileH));
+                for (int i = firstRow * perRow; i < Math.Min(grp.Items.Count, lastRow * perRow); i++)
                 {
                     var it = grp.Items[i];
                     var t = new RectangleF(gx + (i % perRow) * tileW, card.Y + 52 * k + (i / perRow) * tileH, tileW, tileH);
                     bool isOn = on.Contains(it), hot = t.Contains(mouse);
                     var inner = RectangleF.Inflate(t, -3 * k, -3 * k);
-                    if (isOn) Gfx.FillRound(g, Gfx.WithAlpha(P.Accent, T.Dark ? 34 : 26), inner, 10 * k);
-                    if (hot) Gfx.FillRound(g, T.Dark ? Color.FromArgb(22, 255, 255, 255) : Color.FromArgb(14, 0, 0, 0), inner, 10 * k);
+                    if (hot || isOn) Design.Surface(g, inner, Design.ControlRadius * k, hot ? P.Off : P.Hover, Color.Transparent);
                     int isz = (int)(34 * k);
                     var ir = new Rectangle((int)(t.X + (t.Width - isz) / 2), (int)(t.Y + 10 * k), isz, isz);
                     var icon = it.Icon;
@@ -106,7 +107,7 @@ namespace GlassDesk
                             }
                     }
                     else
-                        using (var p = Gfx.Round(ir, 8 * k)) using (var b = new SolidBrush(Gfx.WithAlpha(P.Accent, isOn ? 220 : 90))) g.FillPath(b, p);
+                        Design.FileIcon(g, ir, it, T);
                     using (var b = new SolidBrush(isOn ? P.Text : P.Sub))
                         g.DrawString(it.Name, fName, b, new RectangleF(t.X + 4 * k, ir.Bottom + 4 * k, t.Width - 8 * k, 30 * k), Gfx.TopCenterWrap);
                     DrawCheck(g, new RectangleF(t.Right - 22 * k, t.Y + 5 * k, 16 * k, 16 * k), isOn ? 2 : 0, false);
@@ -128,12 +129,12 @@ namespace GlassDesk
             using (var pen = new Pen(T.Dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0))) g.DrawLine(pen, Pad, FootTop, Width - Pad, FootTop);
             int fences = 0; foreach (var gr in groups) if (gr.Items.Count > 0) fences++;
             using (var b = new SolidBrush(P.Sub))
-                g.DrawString(fences + " fences  ·  " + Total + " files  ·  " + (Total - on.Count) + " stay unsorted", Gfx.F(T.FontName, 12.5f * k, FontStyle.Regular), b, new RectangleF(Pad, FootTop, Width / 2f, Height - FootTop), Gfx.Left);
+                g.DrawString(string.Format(Lang.L("{0} categories · {1} items · {2} unsorted"), fences, Total, Total - on.Count), Gfx.F(T.FontName, 12.5f * k, FontStyle.Regular), b, new RectangleF(Pad, FootTop, Width / 2f, Height - FootTop), Gfx.Left);
             var fB = Gfx.F(T.FontName, 13 * k, FontStyle.Bold);
-            float bh = 40 * k, by = FootTop + (Height - FootTop - bh) / 2;
+            float bh = Design.ButtonHeight * k, by = FootTop + (Height - FootTop - bh) / 2;
             var go = new RectangleF(Width - Pad - 210 * k, by, 210 * k, bh);
             var cancel = new RectangleF(go.X - 12 * k - 110 * k, by, 110 * k, bh);
-            Chip(g, cancel, bh / 2, cancel.Contains(mouse));
+            Chip(g, cancel, Design.ControlRadius * k, cancel.Contains(mouse));
             using (var b = new SolidBrush(P.Text)) g.DrawString(Lang.L("Cancel"), fB, b, cancel, Gfx.Center);
             AccentButton(g, go, Lang.L("Start organizing · ") + on.Count, fB, go.Contains(mouse));
             Hit(cancel, delegate { Close(); });
@@ -141,7 +142,8 @@ namespace GlassDesk
             {
                 var off = new List<DesktopItem>();
                 foreach (var gr in groups) foreach (var it in gr.Items) if (!on.Contains(it)) off.Add(it);
-                Close(); apply(on, off);
+                try { apply(on, off); Close(); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, Lang.L("Organize desktop")); }
             });
         }
 
@@ -149,16 +151,8 @@ namespace GlassDesk
         void DrawCheck(Graphics g, RectangleF r, int state, bool square)
         {
             float rad = square ? 5 * k : r.Width / 2;
-            using (var p = Gfx.Round(r, rad))
-            {
-                if (state > 0) using (var b = new LinearGradientBrush(r, P.Accent, P.Accent2, 45f)) g.FillPath(b, p);
-                else
-                {
-                    using (var b = new SolidBrush(T.Dark ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(160, 255, 255, 255))) g.FillPath(b, p);
-                    using (var pen = new Pen(Gfx.WithAlpha(P.Text, 120), 1.4f * k)) g.DrawPath(pen, p);
-                }
-            }
-            using (var pen = new Pen(Color.White, 1.8f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            Design.Surface(g, r, rad, state > 0 ? P.Accent : P.Card, state > 0 ? Color.Transparent : P.Sub);
+            using (var pen = new Pen(P.OnAccent, 1.65f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
                 if (state == 2) g.DrawLines(pen, new[] { new PointF(r.X + r.Width * 0.27f, r.Y + r.Height * 0.52f), new PointF(r.X + r.Width * 0.44f, r.Y + r.Height * 0.68f), new PointF(r.X + r.Width * 0.74f, r.Y + r.Height * 0.34f) });
                 else if (state == 1) g.DrawLine(pen, r.X + r.Width * 0.3f, r.Y + r.Height / 2, r.Right - r.Width * 0.3f, r.Y + r.Height / 2);

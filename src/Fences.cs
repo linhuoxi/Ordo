@@ -151,24 +151,20 @@ namespace GlassDesk
             if (pattern.Length == 0 || string.IsNullOrEmpty(fileName)) return false;
             if (pattern.IndexOf('*') < 0 && pattern.IndexOf('?') < 0)
                 return fileName.IndexOf(pattern, StringComparison.OrdinalIgnoreCase) >= 0;
-            return Wild(pattern.ToLowerInvariant(), 0, fileName.ToLowerInvariant(), 0);
+            return Wild(pattern.ToLowerInvariant(), fileName.ToLowerInvariant());
         }
-        static bool Wild(string p, int i, string s, int j)
+        static bool Wild(string pattern, string name)
         {
-            while (i < p.Length)
+            int i = 0, j = 0, star = -1, retry = 0;
+            while (j < name.Length)
             {
-                char c = p[i];
-                if (c == '*')
-                {
-                    while (i < p.Length && p[i] == '*') i++;
-                    if (i == p.Length) return true;
-                    for (int k = j; k <= s.Length; k++) if (Wild(p, i, s, k)) return true;
-                    return false;
-                }
-                if (j >= s.Length || (c != '?' && c != s[j])) return false;
-                i++; j++;
+                if (i < pattern.Length && pattern[i] == '*') { star = i++; retry = j; }
+                else if (i < pattern.Length && (pattern[i] == '?' || pattern[i] == name[j])) { i++; j++; }
+                else if (star >= 0) { i = star + 1; j = ++retry; }
+                else return false;
             }
-            return j == s.Length;
+            while (i < pattern.Length && pattern[i] == '*') i++;
+            return i == pattern.Length;
         }
 
         public static string Hash(string s)
@@ -184,6 +180,8 @@ namespace GlassDesk
     internal class FenceWindow : GlassWindow
     {
         public const string ItemFormat = "GlassDeskItem";
+        static readonly string[] IconSizes = { "small", "medium", "large" };
+        const int MediumIconSize = 1, WheelDelta = 120;
 
         public readonly string Key;        // category key, custom fence id, or folder path
         public readonly FenceKind Kind;
@@ -228,7 +226,7 @@ namespace GlassDesk
             if (!openStacks.Remove(st.Ext)) openStacks.Add(st.Ext);
             BuildTiles(); ClampScroll(); Redraw();
         }
-        int scroll, hover = -1;
+        int scroll, hover = -1, iconZoomRemainder;
         bool hoverTitle;
 
         // drag & drop state
@@ -247,23 +245,19 @@ namespace GlassDesk
         System.Windows.Forms.Timer leaveTimer;
         bool Collapsed { get { return Cfg.Collapsed.Contains(Id) || (Cfg.AutoHide.Contains(Id) && !peek); } }
         int TitleH { get { return T.S(40); } }
-        float IconScale
-        {
-            get { string s; Cfg.FenceIcons.TryGetValue(Id, out s); return s == "small" ? 0.8f : s == "large" ? 1.3f : 1f; }
-        }
-        int TileW { get { return T.S(84 * IconScale); } }
-        int TileH { get { return T.S(84 * IconScale); } }
-        /// <summary>The fence's own color (set from its menu), or empty for the normal glass.</summary>
-        protected override Color PanelColor
+        int IconSizeIndex
         {
             get
             {
-                string hex; int v;
-                if (Cfg.FenceColor.TryGetValue(Id, out hex) && int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out v)) return Color.FromArgb(255, Color.FromArgb(v));
-                return Color.Empty;
+                string size;
+                Cfg.FenceIcons.TryGetValue(Id, out size);
+                int index = Array.IndexOf(IconSizes, size);
+                return index < 0 ? MediumIconSize : index;
             }
         }
-
+        float IconScale { get { int index = IconSizeIndex; return index == 0 ? 0.8f : index == 2 ? 1.3f : 1f; } }
+        int TileW { get { return T.S(84 * IconScale); } }
+        int TileH { get { return T.S(84 * IconScale); } }
         void Peek()
         {
             if (!Cfg.AutoHide.Contains(Id) || peek) return;
@@ -303,6 +297,7 @@ namespace GlassDesk
         }
         void SetShape(string kind)
         {
+            if (LayoutLocked) return;
             if (Collapsed) Cfg.Collapsed.Remove(Id);
             var r = new Rectangle(PanelBounds.Location, ShapeSize(kind));
             Rectangle wa = Screen.FromRectangle(PanelBounds).WorkingArea;   // keep it on the screen when it grows
@@ -331,6 +326,20 @@ namespace GlassDesk
             return s;
         }
 
+        public bool HasSameItems(List<DesktopItem> items)
+        {
+            if (items.Count != Items.Count) return false;
+            var current = new Dictionary<string, DesktopItem>(StringComparer.Ordinal);
+            foreach (var item in Items) current[item.Path] = item;
+            foreach (var item in items)
+            {
+                DesktopItem old;
+                if (!current.TryGetValue(item.Path, out old) || item.IsDir != old.IsDir ||
+                    item.Size != old.Size || item.Modified != old.Modified) return false;
+            }
+            return true;
+        }
+
         public void SetItems(List<DesktopItem> items)
         {
             var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -343,8 +352,12 @@ namespace GlassDesk
             foreach (var n in items)
             {
                 DesktopItem o;
-                if (map.TryGetValue(n.Path, out o)) { if (o.IsRecycleBin) o.ResetIcon(); o.Modified = n.Modified; o.Size = n.Size; result.Add(o); }
-                else result.Add(n);
+                if (map.TryGetValue(n.Path, out o) && n.Path == o.Path && o.IsDir == n.IsDir)
+                {
+                    if (o.Modified != n.Modified || o.Size != n.Size) o.ResetIcon();
+                    o.Modified = n.Modified; o.Size = n.Size; result.Add(o);
+                }
+                else { if (o != null) o.Dispose(); result.Add(n); }
             }
             string order;
             if (!Cfg.Sort.TryGetValue(Id, out order)) order = "name";
@@ -373,6 +386,20 @@ namespace GlassDesk
             scroll = Math.Max(0, Math.Min(scroll, max));
         }
 
+        void SetIconSize(int index)
+        {
+            if (index == IconSizeIndex) return;
+            // Keep the first visible item in view when the grid changes column count.
+            int topItem = (scroll / TileH) * Cols;
+            if (index == MediumIconSize) Cfg.FenceIcons.Remove(Id);
+            else Cfg.FenceIcons[Id] = IconSizes[index];
+            scroll = (topItem / Cols) * TileH;
+            ClampScroll();
+            hover = -1;
+            Redraw();
+            Cfg.Save();
+        }
+
         Rectangle TileRect(int i)
         {
             Rectangle c = Content;
@@ -384,8 +411,11 @@ namespace GlassDesk
         int HitItem(Point p)
         {
             if (Collapsed || !Content.Contains(p)) return -1;
-            for (int i = 0; i < Tiles.Count; i++) if (TileRect(i).Contains(p)) return i;
-            return -1;
+            Rectangle c = Content;
+            int cols = Cols, x = p.X - c.X - (c.Width - cols * TileW) / 2;
+            if (x < 0 || x >= cols * TileW) return -1;
+            int index = (p.Y - c.Y + scroll) / TileH * cols + x / TileW;
+            return index < Tiles.Count ? index : -1;
         }
 
         protected override bool IsDragArea(Point p) { return p.Y < Panel.Y + TitleH; }
@@ -394,25 +424,21 @@ namespace GlassDesk
         protected override void PaintContent(Graphics g)
         {
             var titleR = new Rectangle(Panel.X + T.S(14), Panel.Y, Panel.Width - T.S(28), TitleH);
-            float dot = T.Sf(8);
-            using (var b = new SolidBrush(PanelColor.IsEmpty ? T.Accent : PanelColor))
-            {
-                if (Kind == FenceKind.Custom) g.FillRectangle(b, titleR.X, titleR.Y + (TitleH - dot) / 2, dot, dot);
-                else g.FillEllipse(b, titleR.X, titleR.Y + (TitleH - dot) / 2, dot, dot);
-            }
-            var capR = new Rectangle(titleR.X + T.S(16), titleR.Y, titleR.Width - T.S(70), TitleH);
-            if ((Cfg.GlassStyle == "transparent" || Cfg.GlassStyle == "liquid"))
-                using (var sh = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))
-                    g.DrawString(Lang.L(Caption), Gfx.F(T.FontName, T.Sf(13.5f), FontStyle.Bold), sh, new Rectangle(capR.X, capR.Y + 1, capR.Width, capR.Height), Gfx.Left);
+            var captionBounds = new Rectangle(titleR.X, titleR.Y, titleR.Width - T.S(54), TitleH);
             if (App.GroupMembers(Id).Count < 2)
-                using (var b = new SolidBrush(T.Text)) { tabRects.Clear();  g.DrawString(Lang.L(Caption), Gfx.F(T.FontName, T.Sf(13.5f), FontStyle.Bold), b, capR, Gfx.Left); }
-            else DrawTabs(g, new RectangleF(capR.X - T.Sf(4), capR.Y, capR.Width + T.Sf(24), TitleH));
-            using (var b = new SolidBrush(T.SubText))
-                g.DrawString(Items.Count.ToString(), Gfx.F(T.FontName, T.Sf(12), FontStyle.Regular), b, new Rectangle(titleR.Right - T.S(56), titleR.Y, T.S(34), TitleH), Gfx.Right);
+            {
+                tabRects.Clear();
+                using (var ink = new SolidBrush(T.Text))
+                    g.DrawString(Lang.L(Caption), Gfx.F(T.FontName, T.Sf(14), FontStyle.Bold), ink, captionBounds, Gfx.Left);
+            }
+            else DrawTabs(g, new RectangleF(captionBounds.X, captionBounds.Y, captionBounds.Width + T.S(12), TitleH));
+            using (var ink = new SolidBrush(T.SubText))
+                g.DrawString(Items.Count.ToString(), Gfx.F(T.FontName, T.Sf(12), FontStyle.Regular), ink,
+                    new Rectangle(titleR.Right - T.S(44), titleR.Y, T.S(25), TitleH), Gfx.Right);
             DrawChevron(g, new PointF(titleR.Right - T.Sf(8), titleR.Y + TitleH / 2f), Collapsed, hoverTitle ? T.Text : T.SubText);
 
             if (dropFence)
-                using (var path = Gfx.Round(new RectangleF(Panel.X + 1.5f, Panel.Y + 1.5f, Panel.Width - 3, Panel.Height - 3), Math.Max(2, T.S(Cfg.Radius) - 1.5f)))
+                using (var path = Gfx.Round(new RectangleF(Panel.X + 1.5f, Panel.Y + 1.5f, Panel.Width - 3, Panel.Height - 3), Math.Max(2, T.S(PanelRadius) - 1.5f)))
                 using (var pen = new Pen(T.Accent, T.Sf(2.5f))) g.DrawPath(pen, path);
             if (Collapsed) return;
 
@@ -426,12 +452,15 @@ namespace GlassDesk
             {
                 string empty = IsFolder ? "This folder is empty" : Kind == FenceKind.Custom ? "Drag items here" : "Nothing here yet";
                 using (var b = new SolidBrush(T.SubText))
-                    g.DrawString(empty, Gfx.F(T.FontName, T.Sf(12.5f), FontStyle.Regular), b, c, Gfx.Center);
+                    g.DrawString(Lang.L(empty), Gfx.F(T.FontName, T.Sf(12.5f), FontStyle.Regular), b, c, Gfx.Center);
             }
             int iconSize;
             var label = Gfx.F(T.FontName, T.Sf(12 * Math.Min(1.1f, IconScale)), FontStyle.Regular);
             iconSize = T.S(36 * IconScale);
-            for (int i = 0; i < Tiles.Count; i++)
+            int cols = Cols;
+            int first = Math.Max(0, scroll / TileH) * cols;
+            int end = Math.Min(Tiles.Count, ((scroll + c.Height) / TileH + 1) * cols);
+            for (int i = first; i < end; i++)
             {
                 Rectangle r = TileRect(i);
                 if (r.Bottom < c.Top || r.Top > c.Bottom) continue;
@@ -481,7 +510,6 @@ namespace GlassDesk
             }
         }
 
-        static readonly Color[] fallbackColors = { Color.FromArgb(94, 129, 244), Color.FromArgb(46, 184, 126), Color.FromArgb(240, 160, 60), Color.FromArgb(220, 90, 110), Color.FromArgb(150, 110, 230), Color.FromArgb(70, 170, 200) };
         bool IsInOpenStack(DesktopItem it)
         {
             foreach (var t in Tiles) { var st = t as StackItem; if (st != null && st.Open && st.Members.Contains(it)) return true; }
@@ -514,35 +542,16 @@ namespace GlassDesk
             using (var b = new SolidBrush(Color.White)) g.DrawString(c, f, b, br, Gfx.Center);
         }
 
-        void DrawFallbackIcon(Graphics g, Rectangle r, DesktopItem it)
+        void DrawFallbackIcon(Graphics g, Rectangle r, DesktopItem item)
         {
-            if (it.IsRecycleBin)
-            {
-                var body = new RectangleF(r.X + r.Width * 0.2f, r.Y + r.Height * 0.22f, r.Width * 0.6f, r.Height * 0.72f);
-                Gfx.FillRound(g, Color.FromArgb(235, 200, 214, 235), body, r.Width * 0.08f);
-                Gfx.FillRound(g, Color.FromArgb(255, 150, 170, 200), new RectangleF(r.X + r.Width * 0.14f, r.Y + r.Height * 0.12f, r.Width * 0.72f, r.Height * 0.1f), r.Width * 0.04f);
-                return;
-            }
-            string cat = Organizer.CategoryOf(it);
-            int idx = Array.FindIndex(Organizer.Categories, c => c[0] == cat);
-            Color col = fallbackColors[Math.Max(0, idx) % fallbackColors.Length];
-            if (it.IsDir)
-            {
-                Gfx.FillRound(g, Color.FromArgb(255, 240, 190, 70), new RectangleF(r.X, r.Y + r.Height * 0.12f, r.Width * 0.5f, r.Height * 0.3f), r.Width * 0.08f);
-                Gfx.FillRound(g, Color.FromArgb(255, 252, 208, 96), new RectangleF(r.X, r.Y + r.Height * 0.22f, r.Width, r.Height * 0.68f), r.Width * 0.1f);
-                return;
-            }
-            var rr = new RectangleF(r.X + r.Width * 0.12f, r.Y, r.Width * 0.76f, r.Height);
-            Gfx.FillRound(g, col, rr, r.Width * 0.12f);
-            string t = it.Ext.TrimStart('.').ToUpperInvariant();
-            if (t.Length > 4) t = t.Substring(0, 4);
-            using (var b = new SolidBrush(Color.White)) g.DrawString(t, Gfx.F(T.FontName, r.Height * 0.24f, FontStyle.Bold), b, rr, Gfx.Center);
+            Design.FileIcon(g, r, item, T);
         }
 
         // ================================================================ mouse
         protected override void OnHover(Point p)
         {
             if (p.X >= 0) Peek();
+            else iconZoomRemainder = 0;
             int h = HitItem(p);
             bool ht = p.Y >= 0 && p.Y < Panel.Y + TitleH && Panel.Contains(p);
             if (h != hover || ht != hoverTitle) { hover = h; hoverTitle = ht; Redraw(); }
@@ -550,11 +559,26 @@ namespace GlassDesk
 
         protected override void OnWheel(int delta)
         {
+            iconZoomRemainder = 0;
             if (Collapsed) return;
             int old = scroll;
             scroll -= Math.Sign(delta) * TileH / 2;
             ClampScroll();
             if (old != scroll) Redraw();
+        }
+
+        protected override bool OnModifiedWheel(int delta)
+        {
+            if (Collapsed) { iconZoomRemainder = 0; return true; }
+            if (delta == 0) return true;
+            if (Math.Sign(delta) != Math.Sign(iconZoomRemainder)) iconZoomRemainder = 0;
+            int total = iconZoomRemainder + delta;
+            int current = IconSizeIndex;
+            int next = Math.Max(0, Math.Min(IconSizes.Length - 1, current + total / WheelDelta));
+            bool atLimit = (delta < 0 && next == 0) || (delta > 0 && next == IconSizes.Length - 1);
+            iconZoomRemainder = atLimit ? 0 : total % WheelDelta;
+            SetIconSize(next);
+            return true;
         }
 
         protected override void OnResized() { ClampScroll(); }
@@ -845,22 +869,12 @@ namespace GlassDesk
 
         protected override int AnimTop { get { return Panel.Y + TitleH; } }
 
-        void ShowFenceMenu()
+        void ShowFenceMenu() { MakeFenceMenu().Show(Cursor.Position); }
+
+        internal ContextMenuStrip MakeFenceMenu()
         {
             var m = App.NewMenu();
-            App.AddGroupItems(m, this);
-            m.Items.Add(Collapsed ? "Expand" : "Roll up", null, delegate { ToggleCollapsed(); });
-            // Small / Medium / Large, the same shapes as widgets on an iPhone: 2 x 2, 4 x 2 and 4 x 4 icons
-            {
-                m.Items.Add(new ToolStripSeparator());
-                string now = ShapeNow();
-                foreach (var o in new[] { new[] { "small", Lang.L("Small") }, new[] { "medium", Lang.L("Medium") }, new[] { "large", Lang.L("Large") } })
-                {
-                    string key = o[0];
-                    m.Items.Add(new ToolStripMenuItem(o[1], null, delegate { SetShape(key); }) { Checked = now == key });
-                }
-                m.Items.Add(new ToolStripSeparator());
-            }
+            m.Items.Add(Lang.L(Collapsed ? "Expand" : "Roll up"), null, delegate { ToggleCollapsed(); });
             m.Items.Add(Lang.L("Rename…"), null, delegate
             {
                 string name = InputBox.Ask("Rename fence", Caption, App.Theme);
@@ -870,27 +884,40 @@ namespace GlassDesk
                 Cfg.Save(); App.Rebuild();
             });
             m.Items.Add(Lang.L("New fence…"), null, delegate { App.NewFence(); });
+            var lockItem = new ToolStripMenuItem(Lang.L("Lock fence position and size"))
+            {
+                Checked = LayoutLocked, Enabled = !Cfg.LockPositions
+            };
+            lockItem.Click += delegate
+            {
+                if (!Cfg.LockedPanels.Remove(Id)) Cfg.LockedPanels.Add(Id);
+                Cfg.Save(); Redraw();
+            };
+            m.Items.Add(lockItem);
             string cur;
             if (!Cfg.Sort.TryGetValue(Id, out cur)) cur = "name";
-            // look: color, icon size, auto-hide
-            string curColor; Cfg.FenceColor.TryGetValue(Id, out curColor);
-            var color = new ToolStripMenuItem(Lang.L("Color"));
-            foreach (var c in new[] { new[] { "", "None (glass)" }, new[] { "7C9CFF", "Periwinkle" }, new[] { "22BE82", "Green" }, new[] { "FF7A45", "Orange" }, new[] { "EC4899", "Pink" }, new[] { "8A63FF", "Violet" }, new[] { "EAAA1E", "Amber" }, new[] { "14B0C4", "Teal" }, new[] { "E5484D", "Red" } })
-            {
-                string hex = c[0];
-                var mi = new ToolStripMenuItem(c[1], null, delegate { if (hex.Length == 0) Cfg.FenceColor.Remove(Id); else Cfg.FenceColor[Id] = hex; Cfg.Save(); Redraw(); })
-                    { Checked = (curColor ?? "") == hex };
-                if (hex.Length > 0) { var bmp = new Bitmap(12, 12); using (var g = Graphics.FromImage(bmp)) { g.SmoothingMode = SmoothingMode.AntiAlias; using (var br = new SolidBrush(Color.FromArgb(255, Color.FromArgb(int.Parse(hex, System.Globalization.NumberStyles.HexNumber))))) g.FillEllipse(br, 0, 0, 11, 11); } mi.Image = bmp; }
-                color.DropDownItems.Add(mi);
-            }
-            m.Items.Add(color);
-            string curSize; if (!Cfg.FenceIcons.TryGetValue(Id, out curSize)) curSize = "medium";
             var size = new ToolStripMenuItem(Lang.L("Icon size"));
-            foreach (var o in new[] { "small", "medium", "large" })
+            int currentSize = IconSizeIndex;
+            for (int i = 0; i < IconSizes.Length; i++)
             {
-                string key = o;
-                size.DropDownItems.Add(new ToolStripMenuItem(char.ToUpper(o[0]) + o.Substring(1), null, delegate { if (key == "medium") Cfg.FenceIcons.Remove(Id); else Cfg.FenceIcons[Id] = key; Cfg.Save(); ClampScroll(); Redraw(); }) { Checked = curSize == key });
+                int index = i;
+                string key = IconSizes[index];
+                string label = Lang.L(char.ToUpperInvariant(key[0]) + key.Substring(1));
+                size.DropDownItems.Add(new ToolStripMenuItem(label, null, delegate
+                {
+                    iconZoomRemainder = 0;
+                    SetIconSize(index);
+                }) { Checked = currentSize == index });
             }
+            string shape = ShapeNow();
+            var dimensions = new ToolStripMenuItem(Lang.L("Fence size")) { Enabled = !LayoutLocked };
+            foreach (string option in new[] { "small", "medium", "large" })
+            {
+                string key = option;
+                dimensions.DropDownItems.Add(new ToolStripMenuItem(Lang.L(char.ToUpperInvariant(key[0]) + key.Substring(1)),
+                    null, delegate { SetShape(key); }) { Checked = shape == key });
+            }
+            m.Items.Add(dimensions);
             m.Items.Add(size);
             m.Items.Add(new ToolStripMenuItem(Cfg.AutoHide.Contains(Id) ? "Stop rolling up by itself" : "Roll up until I point at it", null, delegate
             {
@@ -905,11 +932,12 @@ namespace GlassDesk
                 sort.DropDownItems.Add(mi);
             }
             m.Items.Add(sort);
+            App.AddGroupItems(m, this);
             if (HoldsDesktopItems) m.Items.Add(Lang.L("Add a rule for this fence…"), null, delegate { App.AddRule(Id); });
             if (Kind == FenceKind.Folder)
             {
                 m.Items.Add(Lang.L("Open folder"), null, delegate { try { Process.Start("explorer.exe", "\"" + Key + "\""); } catch { } });
-                m.Items.Add(Lang.L("Remove this fence"), null, delegate { Cfg.FolderFences.Remove(Key); Cfg.Save(); App.Rebuild(); });
+                m.Items.Add(Lang.L("Remove this fence"), null, delegate { Cfg.FolderFences.Remove(Key); Cfg.LockedPanels.Remove(Id); Cfg.Save(); App.Rebuild(); });
             }
             else if (Kind == FenceKind.Custom)
             {
@@ -922,7 +950,7 @@ namespace GlassDesk
             }
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Lang.L("Settings…"), null, delegate { App.ShowSettings(3); });
-            m.Show(Cursor.Position);
+            return m;
         }
     }
 }

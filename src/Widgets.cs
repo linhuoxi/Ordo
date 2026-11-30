@@ -81,7 +81,7 @@ namespace GlassDesk
     internal abstract class Widget : GlassWindow
     {
         protected Widget(App app, string id) : base(app, id) { Resizable = true; ZoomResize = true; }
-        protected override bool MacLook { get { return Cfg.StyleOf(Id) == "mac"; } }
+        protected override bool MacLook { get { return !App.Theme.Solid && Cfg.StyleOf(Id) == "mac"; } }
         /// <summary>Each widget's color in the macOS style, like the app it stands for (Reminders blue, Notes yellow...).</summary>
         protected virtual Color MacColor { get { return Color.Empty; } }
         Theme macMine, macFrom;
@@ -938,23 +938,24 @@ namespace GlassDesk
         public NoteEditor(App app, Rectangle bounds, string text, string hintText)
         {
             Theme t = app.Theme;
+            var palette = Palette.From(t);
             Result = text;
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
             Bounds = bounds; TopMost = true;
-            BackColor = t.Dark ? Color.FromArgb(28, 30, 38) : Color.FromArgb(250, 250, 252);
+            BackColor = palette.Card;
             Padding = new Padding(t.S(16));
-            var hint = new Label { Dock = DockStyle.Bottom, Height = t.S(22), Text = hintText, ForeColor = t.Dark ? Color.FromArgb(150, 160, 175) : Color.Gray, Font = Gfx.SafeFont(t.FontName, t.Sf(11), FontStyle.Regular) };
+            var hint = new Label { Dock = DockStyle.Bottom, Height = t.S(22), Text = Lang.L(hintText), ForeColor = palette.Sub, Font = Gfx.SafeFont(t.FontName, t.Sf(11), FontStyle.Regular) };
             box = new TextBox
             {
                 Multiline = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, Text = (text ?? "").Replace("\n", "\r\n"),
-                BackColor = BackColor, ForeColor = t.Dark ? Color.FromArgb(240, 242, 248) : Color.FromArgb(20, 22, 28),
+                BackColor = BackColor, ForeColor = palette.Text,
                 Font = Gfx.SafeFont(t.FontName, t.Sf(14), FontStyle.Regular), ScrollBars = ScrollBars.Vertical, AcceptsReturn = true
             };
             Controls.Add(box); Controls.Add(hint);
             KeyPreview = true;
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Finish(); };
             Deactivate += delegate { Finish(); };
-            Load += delegate { if (Native.IsWindows) Native.SetRoundCorners(Handle); box.SelectionStart = box.TextLength; };
+            Load += delegate { Design.ClipToOutline(this, t.S(Design.PanelRadius)); box.SelectionStart = box.TextLength; };
         }
         void Finish()
         {
@@ -972,15 +973,17 @@ namespace GlassDesk
         {
             using (var f = new Form())
             {
-                f.Text = title; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MinimizeBox = f.MaximizeBox = false;
+                var palette = Palette.From(t);
+                f.Text = Lang.L(title); f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MinimizeBox = f.MaximizeBox = false;
                 f.StartPosition = FormStartPosition.CenterScreen; f.ClientSize = new Size(t.S(360), t.S(120)); f.TopMost = true;
-                f.BackColor = t.Dark ? Color.FromArgb(32, 34, 42) : Color.FromArgb(246, 247, 250);
-                f.ForeColor = t.Dark ? Color.White : Color.Black;
+                f.BackColor = palette.Bg;
+                f.ForeColor = palette.Text;
                 f.Font = Gfx.SafeFont(t.FontName, t.Sf(13), FontStyle.Regular);
-                var tb = new TextBox { Text = value, Left = t.S(16), Top = t.S(18), Width = t.S(328), BorderStyle = BorderStyle.FixedSingle };
-                var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Left = t.S(170), Top = t.S(68), Width = t.S(84), Height = t.S(32), FlatStyle = FlatStyle.Flat, BackColor = t.Accent, ForeColor = Color.White };
-                var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Left = t.S(262), Top = t.S(68), Width = t.S(84), Height = t.S(32), FlatStyle = FlatStyle.Flat };
-                ok.FlatAppearance.BorderSize = 0;
+                var tb = new TextBox { Text = value, Left = t.S(16), Top = t.S(18), Width = t.S(328), BorderStyle = BorderStyle.FixedSingle, BackColor = palette.Card, ForeColor = palette.Text };
+                var ok = new FlatBtn(palette, t.Scale, Lang.L("Save"), true)
+                { DialogResult = DialogResult.OK, Left = t.S(170), Top = t.S(68), Width = t.S(84), BackColor = palette.Bg };
+                var cancel = new FlatBtn(palette, t.Scale, Lang.L("Cancel"), false)
+                { DialogResult = DialogResult.Cancel, Left = t.S(262), Top = t.S(68), Width = t.S(84), BackColor = palette.Bg };
                 f.Controls.Add(tb); f.Controls.Add(ok); f.Controls.Add(cancel);
                 f.AcceptButton = ok; f.CancelButton = cancel;
                 f.Load += delegate { Native.ThemeTitleBar(f.Handle, t.Dark, f.BackColor, f.ForeColor); };

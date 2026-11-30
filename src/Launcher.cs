@@ -22,21 +22,20 @@ namespace GlassDesk
             ShowInTaskbar = false; KeyPreview = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = P.Bg;
-            Radius = (int)(Math.Max(8, Math.Min(18, app.Settings.Radius)) * k);
-            Text = "GlassDesk";
+            Radius = (int)(Design.WindowRadius * k);
+            Text = Lang.L("Desktop organizer");
         }
 
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            if (Native.IsWindows && Native.WinBuild >= 22000) Native.SetRoundCorners(Handle);
-            else UpdateRegion();
+            UpdateRegion();
         }
-        protected override void OnResize(EventArgs e) { base.OnResize(e); if (!(Native.IsWindows && Native.WinBuild >= 22000)) UpdateRegion(); }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); UpdateRegion(); }
         void UpdateRegion()
         {
             if (Width < 4 || Height < 4) return;
-            using (var p = Gfx.Round(new RectangleF(0, 0, Width, Height), Radius)) { var old = Region; Region = new Region(p); if (old != null) old.Dispose(); }
+            Design.ClipToOutline(this, Radius);
         }
 
         /// <summary>Blurred wallpaper, the theme's tint, its glow and a soft light from the top.</summary>
@@ -78,6 +77,12 @@ namespace GlassDesk
 
         void PaintGlassNow(Graphics g)
         {
+            if (T.Solid)
+            {
+                g.Clear(Color.Transparent);
+                Design.Surface(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Radius, P.Bg, P.Line);
+                return;
+            }
             var r = new Rectangle(0, 0, Width, Height);
             using (var b = new SolidBrush(P.Bg)) g.FillRectangle(b, r);
             if (Liquid)
@@ -124,6 +129,11 @@ namespace GlassDesk
         /// <summary>A soft rounded "chip": the search field, buttons and tiles.</summary>
         protected void Chip(Graphics g, RectangleF r, float radius, bool hot)
         {
+            if (T.Solid)
+            {
+                Design.Surface(g, r, radius, hot ? P.Hover : P.Card, P.Line);
+                return;
+            }
             if (Liquid && !Moving && glassCache != null && r.Width >= 24 && r.Height >= 24 && TryLiquidChip(g, r, radius, hot)) return;
             Color fill = T.Dark ? Color.FromArgb(hot ? 34 : 20, 255, 255, 255) : Color.FromArgb(hot ? 150 : 110, 255, 255, 255);
             Color line = T.Dark ? Color.FromArgb(hot ? 50 : 28, 255, 255, 255) : Color.FromArgb(hot ? 34 : 20, 0, 0, 0);
@@ -160,12 +170,9 @@ namespace GlassDesk
 
         protected void AccentButton(Graphics g, RectangleF r, string text, Font f, bool hot)
         {
-            using (var p = Gfx.Round(r, r.Height / 2))
-            {
-                using (var b = new LinearGradientBrush(r, P.Accent, P.Accent2, 0f)) g.FillPath(b, p);
-                if (hot) using (var b = new SolidBrush(Color.FromArgb(36, 255, 255, 255))) g.FillPath(b, p);
-            }
-            using (var b = new SolidBrush(Color.White)) g.DrawString(text, f, b, r, Gfx.Center);
+            Color fill = hot ? Design.Gray(T.Dark ? 215 : 48) : P.Accent;
+            Design.Surface(g, r, Design.ControlRadius * k, fill, Color.Transparent);
+            using (var b = new SolidBrush(P.OnAccent)) g.DrawString(text, f, b, r, Gfx.Center);
         }
 
         protected void Close(Graphics g, RectangleF r, bool hot)
@@ -268,13 +275,6 @@ namespace GlassDesk
                 acts.Add(new Act { Glyph = "=", Title = "= " + res, Hint = Lang.L("Enter to copy"), Run = delegate { try { Clipboard.SetText(res.Replace(",", "")); } catch { } Finish(); } });
             }
             string ql = q.ToLowerInvariant();
-            foreach (var list in new[] { Themes.All, Themes.Windows })
-                foreach (var l in list)
-                    if (acts.Count < 3 && ql.Length >= 3 && (l.Name.ToLowerInvariant().StartsWith(ql) || ("theme " + l.Name.ToLowerInvariant()).StartsWith(ql)))
-                    {
-                        var look = l;
-                        acts.Add(new Act { Glyph = "◐", Title = string.Format(Lang.L("Switch to the {0} theme"), l.Name), Hint = l.Desc, Run = delegate { Finish(); Themes.Apply(app.Settings, look); app.Settings.Save(); app.ApplySettings(); } });
-                    }
             string[][] cmds =
             {
                 new[] { "settings", Lang.L("Open Settings") }, new[] { "organize", Lang.L("Organize desktop") }, new[] { "hide", Lang.L("Hide or show all panels") },
@@ -836,7 +836,7 @@ namespace GlassDesk
             var lr = new Rectangle(Pad, Pad + (int)(6 * k), ls, ls);
             float pulse = 0.5f + 0.5f * (float)Math.Sin(AnimT * 2.2), pop = Step(0f, 0.6f);
             Gfx.Glow(g, new PointF(lr.X + ls / 2f, lr.Y + ls / 2f), ls * (1.1f + 0.35f * pulse), Gfx.WithAlpha(P.Accent, (int)(Clamp01(pop) * (50 + 50 * pulse))));
-            using (var logo = App.LogoBitmap(256, P.Accent))
+            using (var logo = App.LogoBitmap(256))
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 float s = Math.Max(0.01f, pop), cx = lr.X + ls / 2f, cy = lr.Y + ls / 2f;

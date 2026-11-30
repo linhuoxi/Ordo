@@ -56,6 +56,7 @@ namespace GlassDesk
                     return 1;
                 }
                 var invoker = new Control(); invoker.CreateControl();
+                if (!quiet) app.ShowSettings();
                 ThreadPool.RegisterWaitForSingleObject(signal, delegate
                 {
                     try { invoker.BeginInvoke(new Action(delegate { app.ShowSettings(); })); } catch { }
@@ -125,7 +126,7 @@ namespace GlassDesk
                 sb.AppendLine(w.Id + " " + w.Left + " " + w.Top + " " + w.Width + " " + w.Height);
             }
             File.WriteAllText(Path.Combine(dir, "layout.txt"), sb.ToString());
-            using (var logo = App.LogoBitmap(256, app.Theme.Accent)) logo.Save(Path.Combine(dir, "logo.png"), ImageFormat.Png);
+            using (var logo = App.LogoBitmap(256)) logo.Save(Path.Combine(dir, "logo.png"), ImageFormat.Png);
             return 0;
         }
 
@@ -145,6 +146,20 @@ namespace GlassDesk
             l.SetQuery(""); l.SetFilter(3); using (var b = l.Render()) b.Save(Path.Combine(dir, "launcher-widgets.png"), ImageFormat.Png);
             var o = app.MakeOrganize(); o.Location = new System.Drawing.Point(500, 220);
             using (var b = o.Render()) b.Save(Path.Combine(dir, "organize.png"), ImageFormat.Png);
+            var groups = app.DesktopFences();
+            if (groups.Count > 0)
+                using (var menu = groups[0].MakeFenceMenu())
+                {
+                    menu.Opacity = 0;
+                    menu.Show(System.Drawing.Point.Empty);
+                    Application.DoEvents();
+                    using (var bitmap = new System.Drawing.Bitmap(menu.Width, menu.Height))
+                    {
+                        menu.DrawToBitmap(bitmap, menu.ClientRectangle);
+                        bitmap.Save(Path.Combine(dir, "fence-menu.png"), ImageFormat.Png);
+                    }
+                    menu.Close();
+                }
             var w = new WelcomeForm(app); w.Location = new System.Drawing.Point(640, 290);
             using (var b = w.Render()) b.Save(Path.Combine(dir, "welcome.png"), ImageFormat.Png);
             {
@@ -177,16 +192,26 @@ namespace GlassDesk
             app.StartPreview(!light);
             var f = new SettingsForm(app, 0);
             f.StartPosition = FormStartPosition.Manual; f.Location = new System.Drawing.Point(0, 0);
-            f.Show();
-            string tall = Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_HEIGHT");
-            if (tall != null) f.Height = int.Parse(tall);
-            for (int i = 0; i < 6; i++)
+            using (f)
             {
-                f.ShowPage(i);
-                var until = DateTime.Now.AddMilliseconds(700);
-                while (DateTime.Now < until) { Application.DoEvents(); Thread.Sleep(20); }
-                var psi = new System.Diagnostics.ProcessStartInfo("import", "-window root -crop " + f.Width + "x" + f.Height + "+" + f.Left + "+" + f.Top + " " + Path.Combine(dir, "settings" + i + ".png")) { UseShellExecute = false };
-                using (var pr = System.Diagnostics.Process.Start(psi)) pr.WaitForExit();
+                f.ShowInTaskbar = false;
+                f.Opacity = 0;
+                f.Show();
+                string tall = Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_HEIGHT");
+                int height;
+                if (int.TryParse(tall, out height) && height > 0) f.Height = height;
+                foreach (int page in new[] { 3, 2, 0 })
+                {
+                    f.ShowPage(page);
+                    Application.DoEvents();
+                    using (var bitmap = new System.Drawing.Bitmap(f.ClientSize.Width, f.ClientSize.Height))
+                    {
+                        using (var graphics = System.Drawing.Graphics.FromImage(bitmap)) graphics.Clear(f.BackColor);
+                        foreach (Control child in f.Controls)
+                            child.DrawToBitmap(bitmap, child.Bounds);
+                        bitmap.Save(Path.Combine(dir, "settings" + page + ".png"), ImageFormat.Png);
+                    }
+                }
             }
             return 0;
         }
