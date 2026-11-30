@@ -101,9 +101,151 @@ try {
     $form = [Windows.Forms.Application]::OpenForms | Where-Object { $_.GetType().Name -eq 'SettingsForm' } | Select-Object -First 1
     Assert ($null -ne $form) 'Organizer settings failed to open'
     Assert ($form.Text.StartsWith('Ordo ')) 'Settings title does not contain the new product name'
+    $send = $assembly.GetType('GlassDesk.Native').GetMethod('SendMessage')
+    $null = $send.Invoke($null, [object[]]@($form.Handle, 0x0112, [IntPtr]0xf020, [IntPtr]::Zero))
+    $app.Rebuild()
+    Assert ($form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) 'Settings repaints or rebuilds overrode Windows minimization.'
+    $app.ShowSettings(0)
+    Assert ($form.WindowState -eq [Windows.Forms.FormWindowState]::Normal) 'Opening Settings explicitly did not restore it.'
     $form.ShowPage(0)
     $form.Close()
-    'PASS: compiled resources, template validation, preview classification, persisted rules and preferences, settings window.'
+
+    $app.SetRecentFence($true)
+    $recent = $app.AllFences() | Where-Object { $_.Kind.ToString() -eq 'Recent' } | Select-Object -First 1
+    Assert ($recent.Items.Count -gt 0 -and !$recent.AllowDrop -and !$recent.HoldsDesktopItems) 'Recent fence is missing or exposes files for moving.'
+    $app.SetRecentFence($false)
+    Assert ($recent.IsDisposed) 'Disabling the recent fence did not close it.'
+
+    $text = $app.CreateTextFence()
+    Assert ($text.Kind.ToString() -eq 'Text' -and !$text.AllowDrop) 'Text fence was not created.'
+    $fenceMembers = [Reflection.BindingFlags]'Instance,NonPublic'
+    $text.GetType().GetMethod('EditText', $fenceMembers).Invoke($text, @())
+    $editor = $text.GetType().GetField('editor', $fenceMembers).GetValue($text)
+    $editor.GetType().GetField('box', $fenceMembers).GetValue($editor).Text = "First line`r`nSecond line = saved"
+    $editor.Close()
+    $renameTimer = [Windows.Forms.Timer]::new()
+    $renameTimer.Interval = 20
+    $renameTimer.Add_Tick({
+        $dialog = [Windows.Forms.Application]::OpenForms | Where-Object {
+            $_.Modal -and @($_.Controls | Where-Object { $_ -is [Windows.Forms.TextBox] }).Count -eq 1
+        } | Select-Object -First 1
+        if ($dialog) {
+            $input = $dialog.Controls | Where-Object { $_ -is [Windows.Forms.TextBox] } | Select-Object -First 1
+            $input.Text = 'My text fence'
+            $dialog.DialogResult = [Windows.Forms.DialogResult]::OK
+        }
+    })
+    $renameTimer.Start()
+    try {
+        $text.GetType().GetMethod('OnDoubleClickAt',$fenceMembers).Invoke($text,[object[]]@([Drawing.Point]::new(35,30)))
+    } finally { $renameTimer.Dispose() }
+    Assert ($text.Caption -eq 'My text fence') 'Double-clicking the fence title did not open rename.'
+    $cfg.FenceTransparency = 40
+    $radiusOption = [Enum]::Parse($assembly.GetType('GlassDesk.FenceOption'), 'CornerRadius')
+    $cfg.FenceStyle.Set($radiusOption, '32')
+    $bitmap = $text.RenderBitmap()
+    try {
+        $sample = $bitmap.GetPixel(28, $bitmap.Height - 28)
+        Assert ($sample.A -eq 153) 'Background transparency was not rendered in the panel bitmap.'
+    } finally { $bitmap.Dispose() }
+    $cfg.Save($true)
+    $loaded = $load.Invoke($null, [object[]]@($path.PSObject.BaseObject))
+    Assert ($loaded.TextFences[$text.Id] -ceq "First line`nSecond line = saved" -and $loaded.Titles[$text.Id] -eq 'My text fence' -and
+        $loaded.FenceTransparency -eq 40 -and $loaded.FenceStyle.Read($radiusOption, '') -eq '32') 'Text, title or appearance failed to persist.'
+
+    $menu = $text.GetType().GetMethod('MakeFenceMenu', $fenceMembers).Invoke($text, @())
+    try {
+        $menuItems = @($menu.Items | Where-Object { $_ -is [Windows.Forms.ToolStripMenuItem] })
+        $lang = $assembly.GetType('GlassDesk.Lang').GetMethod('L', $flags)
+        $expected = @('Create fence','Create mapped fence','Show recent fence','Create text fence','Dissolve fence','Organize fence',
+            'Rename fence','Roll up','Lock fence','Settings center') | ForEach-Object { $lang.Invoke($null, [object[]]@($_.PSObject.BaseObject)) }
+        Assert (($menuItems.Text -join '|') -ceq ($expected -join '|')) 'Fence menu items or order changed.'
+        $menuItems[7].PerformClick()
+        Assert ($cfg.Collapsed.Contains($text.Id)) 'The menu did not roll up the text fence.'
+        $menuItems[8].PerformClick()
+        Assert ($text.LayoutLocked) 'The menu did not lock the fence.'
+        $menuItems[9].PerformClick()
+        $form = [Windows.Forms.Application]::OpenForms | Where-Object { $_.GetType().Name -eq 'SettingsForm' } | Select-Object -First 1
+        Assert ($form.CurrentPage -eq 1) 'Settings Center did not open the shared Appearance page.'
+        $slider = $form.Controls.Find('FenceTransparency',$true)[0]
+        $slider.Value = 56
+        Assert ($cfg.FenceTransparency -eq 56) 'Moving the slider did not update the shared transparency.'
+        $form.Controls.Find('FenceShadow',$true)[0].SelectedIndex = 0
+        Assert (!$cfg.ShowFenceShadow) 'The shadow setting did not take effect.'
+        $form.Controls.Find('FenceRadius',$true)[0].Value = 16
+        $app.SetRecentFence($true)
+        $newRecent = $app.AllFences() | Where-Object { $_.Kind.ToString() -eq 'Recent' } | Select-Object -First 1
+        Assert ($text.CornerRadius -eq 16 -and $newRecent.CornerRadius -eq 16) 'The radius setting was not shared by all boxes.'
+        $form.Controls.Find('FenceAppearanceTabs',$true)[0].SelectedIndex = 1
+        [Windows.Forms.Application]::DoEvents()
+        $gap = $form.Controls.Find('HorizontalGap',$true)[0]
+        $iconOnlyCount = $form.Controls.Find('IconsOnly',$true).Length
+        $shieldCount = $form.Controls.Find('Shield',$true).Length
+        Assert ($null -ne $gap -and $iconOnlyCount -eq 1 -and $shieldCount -eq 1) "The Icon theme page is missing layout options (icons only: $iconOnlyCount, shield: $shieldCount)."
+        $gap.Value = 23
+        $gapOption = [Enum]::Parse($assembly.GetType('GlassDesk.FenceOption'), 'HorizontalGap')
+        Assert ($cfg.FenceStyle.Read($gapOption, '') -eq '23') 'Changing icon spacing did not affect the shared style.'
+        $form.Controls.Find('RestoreFenceDefaults',$true)[0].PerformClick()
+        [Windows.Forms.Application]::DoEvents()
+        Assert ($cfg.FenceStyle.Read($gapOption, '') -eq '' -and $newRecent.CornerRadius -eq 16) 'Restoring Icon theme defaults reset another tab.'
+        $app.SetRecentFence($false)
+        $form.Close()
+
+        $menu.Show([Drawing.Point]::new(80, 80))
+        Assert ($menu.Visible) 'The fence menu did not open.'
+        $check = $menu.GetType().GetMethod('CheckFocus', $fenceMembers)
+        $check.Invoke($menu, [object[]]@($menu.Handle,0,[Drawing.Point]::new(90,90)))
+        Assert ($menu.Visible) 'The menu closed while its own window had focus.'
+        $check.Invoke($menu, [object[]]@([IntPtr](-2000),0,[Drawing.Point]::new(90,90)))
+        Assert (!$menu.Visible) 'The menu remained open after focus moved away.'
+        $menu.Show([Drawing.Point]::new(80, 80))
+        $null = $send.Invoke($null, [object[]]@($menu.Handle, 0x001f, [IntPtr]::Zero, [IntPtr]::Zero))
+        Assert (!$menu.Visible) 'The menu ignored the system cancellation message.'
+    } finally { $menu.Dispose() }
+
+    $mapped = [IO.Directory]::CreateDirectory((Join-Path $folder 'mapped'))
+    $testFile = Join-Path $mapped.FullName 'keep.txt'
+    try {
+        [IO.File]::WriteAllText($testFile, 'kept')
+        $appType.GetMethod('AddMappedFence', $fenceMembers).Invoke($app, [object[]]@($mapped.FullName))
+        $mapping = $app.AllFences() | Where-Object { $_.IsFolder } | Select-Object -First 1
+        Assert ($mapping.Key -eq $mapped.FullName) 'Mapped fence did not use the chosen path.'
+        $appType.GetMethod('RemoveFence', $fenceMembers).Invoke($app, [object[]]@($mapping.Id, $mapping.Key, $mapping.Kind))
+        Assert ($mapping.IsDisposed -and [IO.File]::ReadAllText($testFile) -eq 'kept') 'Dissolving a mapped fence affected its files.'
+    } finally {
+        [IO.File]::Delete($testFile)
+        $mapped.Delete()
+    }
+    $app.SetDesktopView($true)
+    $images = $app.DesktopFences() | Where-Object Id -eq 'cat.images' | Select-Object -First 1
+    $docs = $app.DesktopFences() | Where-Object Id -eq 'cat.docs' | Select-Object -First 1
+    $tabs = @($app.GroupMembers($docs.Id) | ForEach-Object Key)
+    Assert ($tabs -contains $images.Id) 'The preview is missing its grouped file tabs.'
+    $docs.RedrawBeforeShow()
+    $docs.Show()
+    $boxBounds = $docs.PanelBounds
+    $app.SwitchTo($docs,$images.Id)
+    Assert (!$docs.Visible -and $images.Visible -and $images.PanelBounds -eq $boxBounds) 'Switching tabs did not reuse the box position and size.'
+    Assert ((($app.GroupMembers($images.Id) | ForEach-Object Key) -join '|') -eq ($tabs -join '|')) 'Switching tabs reordered them.'
+    $baseMembers = [Reflection.BindingFlags]'Instance,NonPublic'
+    $frame = $images.GetType().BaseType.GetField('frameReady', $baseMembers).GetValue($images)
+    $opacity = $images.GetType().BaseType.GetField('presentedOpacity', $baseMembers).GetValue($images)
+    $expectedOpacity = $images.GetType().GetProperty('PanelOpacity', $baseMembers).GetValue($images, $null)
+    Assert ($frame -and $opacity -eq $expectedOpacity) 'The incoming tab did not present at its configured opacity.'
+    $cfg.Save($true)
+    $loaded = $load.Invoke($null, [object[]]@($path.PSObject.BaseObject))
+    Assert ($loaded.GroupSelections[$tabs[0]] -eq $images.Id) 'The active tab was not persisted independently.'
+    $originalFiles = @($images.Items | ForEach-Object Path)
+    Assert ($originalFiles.Count -gt 0) 'Expected image files in the preview fence.'
+    $appType.GetMethod('RemoveFence', $fenceMembers).Invoke($app, [object[]]@($images.Id, $images.Key, $images.Kind))
+    $unassigned = $app.DesktopFences() | Where-Object Id -eq 'cust.unsorted' | Select-Object -First 1
+    $unassignedFiles = @($unassigned.Items | ForEach-Object Path)
+    foreach ($itemPath in $originalFiles) {
+        Assert ($unassignedFiles -contains $itemPath) 'A desktop icon disappeared when its category fence was dissolved.'
+    }
+    foreach ($window in $app.Windows) { $window.Dispose() }
+    $app.Dispose()
+    'PASS: rules, desktop restore, recent and text fences, menu order, transparency, mapping and persistence.'
 } finally {
     $env:GLASSDESK_PREVIEW_LANG = $oldLang
     [IO.File]::Delete($path)

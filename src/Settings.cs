@@ -26,7 +26,8 @@ namespace GlassDesk
         public bool PerDisplayLayouts = true;      // remember a layout for each monitor setup
         public string DisplayKey = "";             // the monitor setup the current layout belongs to
         public Dictionary<string, Dictionary<string, Rectangle>> Layouts = new Dictionary<string, Dictionary<string, Rectangle>>();
-        public List<List<string>> Groups = new List<List<string>>();   // widget groups; the first id is the one showing
+        public List<List<string>> Groups = new List<List<string>>();   // panel groups in tab order
+        public Dictionary<string, string> GroupSelections = new Dictionary<string, string>();
 
         // Appearance
         public string Look = "glassdesk";        // theme from the gallery (see Themes in Extras.cs)
@@ -62,7 +63,15 @@ namespace GlassDesk
         public int WallpaperMinutes = 30;
         public bool AutoBackup = true;
         public Dictionary<string, string> FenceColor = new Dictionary<string, string>();   // fence id -> RRGGBB
-        public Dictionary<string, string> FenceIcons = new Dictionary<string, string>();   // fence id -> small | medium | large
+        public const float MinFenceZoom = 0.65f, MaxFenceZoom = 1.8f;
+        public const int MaxFenceTransparency = 80;
+        public const int MaxFenceRadius = 40;
+        public Dictionary<string, float> FenceIconZoom = new Dictionary<string, float>();
+        public int FenceTransparency;
+        public int WholeFenceTransparency;
+        public bool OpaqueFenceOnHover;
+        public bool ShowFenceShadow = true;
+        public readonly FenceStyle FenceStyle = new FenceStyle();
         public HashSet<string> AutoHide = new HashSet<string>();                           // fences that roll up until hovered
         public string PhotoFolder = "";
         public int PhotoMinutes = 10;
@@ -73,6 +82,8 @@ namespace GlassDesk
         public Dictionary<string, bool> Categories = new Dictionary<string, bool>();
         public List<string> FolderFences = new List<string>();
         public List<string> CustomFences = new List<string>();     // ids of fences you made yourself
+        public bool ShowRecentFence;
+        public Dictionary<string, string> TextFences = new Dictionary<string, string>();
         public Dictionary<string, string> Pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // item path -> fence id
         public List<string[]> Rules = new List<string[]>();          // { name pattern, fence id }, first match wins
         public Dictionary<string, string> Sort = new Dictionary<string, string>();   // fence id -> name | type | date | size
@@ -109,7 +120,7 @@ namespace GlassDesk
         public Settings() : this(Path.Combine(Folder, "settings.ini")) { }
         Settings(string path) { filePath = path; }
 
-        bool startupV2, iconsV2, glassV2, lookSeen, anyKey;
+        bool startupV2, iconsV2, glassV2, lookSeen, anyKey, fenceTransparencySeen;
 
         public bool CategoryOn(string key) { bool v; return !Categories.TryGetValue(key, out v) || v; }
 
@@ -272,7 +283,33 @@ namespace GlassDesk
             }
             else if (k.StartsWith("sort.")) Sort[k.Substring(5)] = v.Trim();
             else if (k.StartsWith("fcolor.")) FenceColor[k.Substring(7)] = v.Trim();
-            else if (k.StartsWith("ficon.")) FenceIcons[k.Substring(6)] = v.Trim();
+            else if (k.StartsWith("ficon."))
+            {
+                float zoom;
+                string size = v.Trim();
+                if (size == "small") zoom = 0.8f;
+                else if (size == "large") zoom = 1.3f;
+                else if (!float.TryParse(size, NumberStyles.Float, CultureInfo.InvariantCulture, out zoom) || float.IsNaN(zoom)) zoom = 1f;
+                FenceIconZoom[k.Substring(6)] = Math.Max(MinFenceZoom, Math.Min(MaxFenceZoom, zoom));
+            }
+            else if (k == "FenceTransparency" || (k.StartsWith("ftrans.") && !fenceTransparencySeen))
+            {
+                FenceTransparency = Math.Max(0, Math.Min(MaxFenceTransparency, I(v)));
+                fenceTransparencySeen = true;
+            }
+            else if (k == "ShowFenceShadow") ShowFenceShadow = B(v);
+            else if (k == "WholeFenceTransparency") WholeFenceTransparency = Math.Max(0, Math.Min(MaxFenceTransparency, I(v)));
+            else if (k == "OpaqueFenceOnHover") OpaqueFenceOnHover = B(v);
+            else if (k.StartsWith("fradius.") && FenceStyle.Read(FenceOption.CornerRadius).Length == 0)
+                FenceStyle.Set(FenceOption.CornerRadius, v);
+            else if (k.StartsWith("boxstyle."))
+            {
+                FenceOption option;
+                if (Enum.TryParse(k.Substring(9), out option) && Enum.IsDefined(typeof(FenceOption), option))
+                    FenceStyle.Set(option, Unesc(v));
+            }
+            else if (k == "ShowRecentFence") ShowRecentFence = B(v);
+            else if (k.StartsWith("text.")) TextFences[k.Substring(5)] = Unesc(v);
             else if (k.StartsWith("fauto.")) { if (B(v)) AutoHide.Add(k.Substring(6)); }
             else if (k.StartsWith("col.")) { if (B(v)) Collapsed.Add(k.Substring(4)); }
             else if (k.StartsWith("locked.")) { if (B(v)) LockedPanels.Add(k.Substring(7)); }
@@ -280,6 +317,7 @@ namespace GlassDesk
             else if (k.StartsWith("wsize.")) { string z = v.Trim().ToLowerInvariant(); if (z == "small" || z == "medium" || z == "large") WidgetSizes[k.Substring(6)] = z; }
             else if (k.StartsWith("zoom.")) WidgetZoom[k.Substring(5)] = Math.Max(60, Math.Min(220, I(v)));
             else if (k.StartsWith("group.")) { var ids = new List<string>(); foreach (string id in v.Split(',')) if (id.Trim().Length > 0) ids.Add(id.Trim()); if (ids.Count >= 2) Groups.Add(ids); }
+            else if (k.StartsWith("group-selection.")) GroupSelections[k.Substring(16)] = v.Trim();
             else if (k.StartsWith("lay."))
             {
                 // lay.<monitor setup>.<panel id> = x,y,w,h
@@ -334,7 +372,14 @@ namespace GlassDesk
                 w("WallpaperOn", b(WallpaperOn)); w("WallpaperFolder", Esc(WallpaperFolder)); w("WallpaperMinutes", WallpaperMinutes.ToString(CultureInfo.InvariantCulture));
                 w("AutoBackup", b(AutoBackup));
                 foreach (var kv in FenceColor) w("fcolor." + kv.Key, kv.Value);
-                foreach (var kv in FenceIcons) w("ficon." + kv.Key, kv.Value);
+                foreach (var kv in FenceIconZoom) w("ficon." + kv.Key, kv.Value.ToString("R", CultureInfo.InvariantCulture));
+                w("FenceTransparency", FenceTransparency.ToString(CultureInfo.InvariantCulture));
+                w("WholeFenceTransparency", WholeFenceTransparency.ToString(CultureInfo.InvariantCulture));
+                w("OpaqueFenceOnHover", b(OpaqueFenceOnHover));
+                w("ShowFenceShadow", b(ShowFenceShadow));
+                foreach (var pair in FenceStyle.Options) w("boxstyle." + pair.Key, Esc(pair.Value));
+                w("ShowRecentFence", b(ShowRecentFence));
+                foreach (var kv in TextFences) w("text." + kv.Key, Esc(kv.Value));
                 foreach (string a in AutoHide) w("fauto." + a, "1");
                 foreach (var kv in Categories) w("cat." + kv.Key, b(kv.Value));
                 for (int i = 0; i < FolderFences.Count; i++) w("folder." + i, Esc(FolderFences[i]));
@@ -349,6 +394,12 @@ namespace GlassDesk
                 foreach (var kv in WidgetZoom) if (kv.Value != 100) w("zoom." + kv.Key, kv.Value.ToString(CultureInfo.InvariantCulture));
                 w("Stacks", b(Stacks)); w("WallAccent", b(WallAccent)); w("ShowDay", b(ShowDay)); w("ShowClip", b(ShowClip)); w("AllDrives", b(AllDrives)); w("CalendarIcs", CalendarIcs ?? ""); w("PerDisplayLayouts", b(PerDisplayLayouts)); w("DisplayKey", DisplayKey ?? "");
                 for (int i = 0; i < Groups.Count; i++) w("group." + i, string.Join(",", Groups[i].ToArray()));
+                foreach (var group in Groups)
+                {
+                    string active;
+                    if (group.Count > 1 && GroupSelections.TryGetValue(group[0], out active) && group.Contains(active))
+                        w("group-selection." + group[0], active);
+                }
                 if (PerDisplayLayouts && !string.IsNullOrEmpty(DisplayKey)) Layouts[DisplayKey] = new Dictionary<string, Rectangle>(Positions);
                 foreach (var lay in Layouts)
                     foreach (var kv in lay.Value)

@@ -242,13 +242,16 @@ namespace GlassDesk
     /// <summary>One background thread for slow system calls, so the desktop never waits for them.</summary>
     internal sealed class Worker
     {
-        readonly BlockingCollection<Action> jobs = new BlockingCollection<Action>();
-        public Worker(string name)
+        readonly BlockingCollection<Action> jobs = new BlockingCollection<Action>(20);
+        public Worker(string name, bool sta = false)
         {
             var t = new Thread(delegate () { foreach (var j in jobs.GetConsumingEnumerable()) try { j(); } catch (Exception ex) { Program.Log(ex); } }) { IsBackground = true, Name = name };
+            if (sta) t.SetApartmentState(ApartmentState.STA);
             t.Start();
         }
-        public void Do(Action a) { if (jobs.Count < 20) jobs.Add(a); }
+        public void Do(Action a) { TryDo(a); }
+        public bool TryDo(Action a) { return jobs.TryAdd(a); }
+        public void Stop() { jobs.CompleteAdding(); }
     }
 
     // ======================================================================== the widget

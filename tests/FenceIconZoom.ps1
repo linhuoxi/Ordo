@@ -13,13 +13,26 @@ function Send-Wheel([int]$delta, [int]$modifiers = 0) {
     $wheel = [IntPtr]::new($delta * 65536 + $modifiers)
     $null = $send.Invoke($null, [object[]]@($fence.Handle, 0x020A, $wheel, [IntPtr]::Zero))
 }
+function Wait-ForSettingsSave {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.ElapsedMilliseconds -lt 350) {
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 15
+    }
+}
+function Near([double]$a, [double]$b) { [Math]::Abs($a - $b) -lt 0.0005 }
 
 $dir = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('GlassDesk-zoom-' + [guid]::NewGuid().ToString('N'))))
 $path = [IO.Path]::Combine($dir.FullName, 'settings.ini')
 $app = [Activator]::CreateInstance($assembly.GetType('GlassDesk.App'), [object[]]@($true))
 try {
     $app.StartPreview($true)
+    [IO.File]::WriteAllLines($path, @('ficon.cat.folders=large','ficon.cat.docs=small','ficon.cat.images=medium',
+        'ftrans.cat.docs=36','ftrans.cat.images=47'))
     $cfg = $load.Invoke($null, [object[]]@($path.PSObject.BaseObject))
+    Assert ((Near $cfg.FenceIconZoom['cat.folders'] 1.3) -and (Near $cfg.FenceIconZoom['cat.docs'] 0.8) -and
+        (Near $cfg.FenceIconZoom['cat.images'] 1)) 'Icon sizes saved with the previous presets were not preserved.'
+    Assert ($cfg.FenceTransparency -eq 36) 'The previous background setting was not migrated to the shared value.'
     $cfg.ShowFences = $true
     $cfg.KeepBehindWindows = $false
     $app.Settings = $cfg
@@ -31,33 +44,58 @@ try {
     $members = [Reflection.BindingFlags]'Instance,NonPublic'
     $scroll = $fence.GetType().GetField('scroll', $members)
     $tileWidth = $fence.GetType().GetProperty('TileW', $members)
-    $mediumWidth = $tileWidth.GetValue($fence, $null)
+    $tileHeight = $fence.GetType().GetProperty('TileH', $members)
+    $imageSize = $fence.GetType().GetProperty('ImageSize', $members)
+    $displayedZoom = $fence.GetType().GetProperty('IconScale', $members)
+    $mediumImage = $imageSize.GetValue($fence, $null)
+    $mediumGap = $tileWidth.GetValue($fence, $null) - $mediumImage
+    $rowPadding = $tileHeight.GetValue($fence, $null) - $mediumImage
     $mkShift = 0x0004
     $mkControl = 0x0008
 
     Send-Wheel -120
-    Assert ($scroll.GetValue($fence) -gt 0 -and !$cfg.FenceIcons.ContainsKey($id)) 'Plain wheel should scroll without resizing icons.'
+    Assert ($scroll.GetValue($fence) -gt 0 -and !$cfg.FenceIconZoom.ContainsKey($id)) 'Plain wheel should scroll without resizing icons.'
+    Send-Wheel 120 $mkShift
+    Assert ($scroll.GetValue($fence) -eq 0 -and !$cfg.FenceIconZoom.ContainsKey($id)) 'Shift wheel should scroll without resizing icons.'
+    $fence.RedrawBeforeShow()
+    $fence.Show()
     Send-Wheel 30 $mkControl
-    Assert (!$cfg.FenceIcons.ContainsKey($id)) 'A partial wheel step resized icons.'
+    Assert (Near $cfg.FenceIconZoom[$id] 1.02) 'A partial wheel delta should change the zoom proportionally.'
+    $firstFrame = $displayedZoom.GetValue($fence, $null)
+    Assert ($firstFrame -gt 1 -and $firstFrame -lt 1.02) 'The first wheel event did not draw an intermediate scale immediately.'
     Send-Wheel 90 $mkControl
-    Assert ($cfg.FenceIcons[$id] -eq 'large' -and $tileWidth.GetValue($fence, $null) -gt $mediumWidth) 'Ctrl wheel should enlarge icons.'
+    Assert (Near $cfg.FenceIconZoom[$id] 1.08) 'A full wheel step did not add up linearly.'
+    $started = $fence.GetType().GetField('zoomStarted', $members)
+    $draw = $fence.GetType().GetMethod('DrawZoomFrame', $members)
+    $started.SetValue($fence, [int]([Environment]::TickCount - 36))
+    $draw.Invoke($fence, [object[]]@($null,[EventArgs]::Empty))
+    $intermediate = $displayedZoom.GetValue($fence, $null)
+    Assert ($intermediate -gt 1 -and $intermediate -lt 1.08) 'The animation did not render an intermediate icon size.'
+    Wait-ForSettingsSave
+    Assert ($imageSize.GetValue($fence, $null) -gt $mediumImage) 'The rendered icons did not reach the new size.'
+    Send-Wheel 1500 $mkControl
     $largeScroll = $scroll.GetValue($fence)
     Send-Wheel 120 $mkControl
-    Assert ($cfg.FenceIcons[$id] -eq 'large' -and $scroll.GetValue($fence) -eq $largeScroll) 'At the large limit, modified wheel should neither wrap nor scroll.'
-    Send-Wheel -120 $mkShift
-    Assert (!$cfg.FenceIcons.ContainsKey($id) -and $tileWidth.GetValue($fence, $null) -eq $mediumWidth) 'Shift wheel should restore the medium size.'
+    Assert ((Near $cfg.FenceIconZoom[$id] 1.8) -and $scroll.GetValue($fence) -eq $largeScroll) 'Zoom should stay at the upper limit without scrolling.'
+    Wait-ForSettingsSave
+    $largeImage = $imageSize.GetValue($fence, $null)
+    Assert (($tileWidth.GetValue($fence, $null) - $largeImage) -le $mediumGap -and
+        ($tileHeight.GetValue($fence, $null) - $largeImage) -eq $rowPadding) 'Icon zoom expanded the spacing between files.'
     $null = $cfg.LockedPanels.Add($id)
-    Send-Wheel -120 $mkShift
-    Assert ($cfg.FenceIcons[$id] -eq 'small' -and $tileWidth.GetValue($fence, $null) -lt $mediumWidth) 'An icon can shrink inside a fence with locked bounds.'
-    Assert ($fence.PanelBounds -eq $bounds -and $cfg.FenceIcons.Count -eq 1) 'Zoom affected the fence bounds or other fences.'
+    Send-Wheel -1800 $mkControl
+    Assert (Near $cfg.FenceIconZoom[$id] 0.65) 'Zoom should stay within the lower limit.'
+    Send-Wheel 150 $mkControl
+    Wait-ForSettingsSave
+    Assert ((Near $cfg.FenceIconZoom[$id] 0.75) -and $imageSize.GetValue($fence, $null) -lt $mediumImage) 'An icon can shrink inside a fence with locked bounds.'
+    Assert ($fence.PanelBounds -eq $bounds -and (Near $cfg.FenceIconZoom['cat.folders'] 1.3)) 'Zoom affected the fence bounds or other fences.'
 
     $loaded = $load.Invoke($null, [object[]]@($path.PSObject.BaseObject))
-    Assert ($loaded.FenceIcons[$id] -eq 'small') 'The icon size did not persist.'
+    Assert (Near $loaded.FenceIconZoom[$id] 0.75) 'The icon scale did not persist.'
 
     $null = $cfg.Collapsed.Add($id)
     Send-Wheel 120 $mkControl
-    Assert ($cfg.FenceIcons[$id] -eq 'small') 'A collapsed fence should ignore icon zoom.'
-    'PASS: Ctrl and Shift wheel zoom, standard scrolling, locked bounds and settings persistence.'
+    Assert (Near $cfg.FenceIconZoom[$id] 0.75) 'A collapsed fence should ignore icon zoom.'
+    'PASS: linear Ctrl-wheel zoom, Shift and plain scrolling, legacy sizes, bounds and settings persistence.'
 } finally {
     foreach ($window in $app.Windows) { $window.Dispose() }
     $app.Dispose()

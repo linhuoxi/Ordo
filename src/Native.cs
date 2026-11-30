@@ -2,7 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Xml;
 
 namespace GlassDesk
 {
@@ -36,21 +39,58 @@ namespace GlassDesk
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
             IntPtr hdcSrc, ref POINT pprSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
-        [DllImport("user32.dll", EntryPoint = "UpdateLayeredWindow")]
-        static extern bool UpdateLayeredAlpha(IntPtr hwnd, IntPtr hdcDst, IntPtr pptDst, IntPtr psize, IntPtr hdcSrc, IntPtr pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
-        /// <summary>Changes only a layered window's overall opacity, without drawing it again (cheap enough to animate).</summary>
-        public static void SetLayeredAlpha(IntPtr hwnd, byte alpha)
-        {
-            if (!IsWindows) return;
-            var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = alpha, AlphaFormat = AC_SRC_ALPHA };
-            try { UpdateLayeredAlpha(hwnd, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, ref blend, ULW_ALPHA); } catch { }
-        }
         [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hDC);
         [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);
         [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr hObject);
+        [DllImport("gdi32.dll")]
+        static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfoHeader header, uint usage, out IntPtr bits, IntPtr mapping, uint offset);
+
+        // One scratch surface per UI thread's App. Windows keeps each window's presented pixels.
+        internal sealed class LayeredSurface : IDisposable
+        {
+            IntPtr dc, bitmap, previous, pixels;
+            int width, height;
+            Bitmap view;
+
+            public IntPtr DeviceContext { get { return dc; } }
+
+            public Bitmap GetBitmap(int w, int h)
+            {
+                if (view != null && view.Width == w && view.Height == h) return view;
+                if (view != null) { view.Dispose(); view = null; }
+                if (bitmap == IntPtr.Zero || w > width || h > height)
+                {
+                    Dispose();
+                    width = (w + 63) / 64 * 64;
+                    height = (h + 63) / 64 * 64;
+                    var header = new BitmapInfoHeader
+                    {
+                        Size = (uint)Marshal.SizeOf(typeof(BitmapInfoHeader)), Width = width, Height = -height, Planes = 1, BitsPerPixel = 32
+                    };
+                    dc = CreateCompatibleDC(IntPtr.Zero);
+                    if (dc == IntPtr.Zero) return null;
+                    bitmap = CreateDIBSection(dc, ref header, 0, out pixels, IntPtr.Zero, 0);
+                    if (bitmap != IntPtr.Zero) previous = SelectObject(dc, bitmap);
+                    if (bitmap == IntPtr.Zero || pixels == IntPtr.Zero || previous == IntPtr.Zero || previous == new IntPtr(-1))
+                    { Dispose(); return null; }
+                }
+                view = new Bitmap(w, h, width * 4, PixelFormat.Format32bppPArgb, pixels);
+                return view;
+            }
+
+            public void Dispose()
+            {
+                if (view != null) { view.Dispose(); view = null; }
+                if (previous != IntPtr.Zero && previous != new IntPtr(-1)) SelectObject(dc, previous);
+                if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+                if (dc != IntPtr.Zero) DeleteDC(dc);
+                dc = bitmap = previous = pixels = IntPtr.Zero;
+            }
+        }
+
         [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int w, int h);
         [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
 
@@ -110,15 +150,16 @@ namespace GlassDesk
         }
 
         // ---------- Window placement ----------
-        [StructLayout(LayoutKind.Sequential)]
-        public struct WINDOWPOS { public IntPtr hwnd, hwndInsertAfter; public int x, y, cx, cy; public uint flags; }
         public static readonly IntPtr HWND_BOTTOM = new IntPtr(1), HWND_TOPMOST = new IntPtr(-1), HWND_NOTOPMOST = new IntPtr(-2);
-        public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
+        public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int mode);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
@@ -169,7 +210,10 @@ namespace GlassDesk
             {
                 IntPtr defView; IntPtr lv = DesktopListView(out defView);
                 if (lv == IntPtr.Zero || !IsWindowVisible(lv)) return false;
-                return SendMessage(lv, 0x1032 /* LVM_GETSELECTEDCOUNT */, IntPtr.Zero, IntPtr.Zero).ToInt64() > 0;
+                UIntPtr count;
+                // If Explorer is busy, leave the desktop alone instead of blocking the UI.
+                return SendMessageTimeout(lv, 0x1032 /* LVM_GETSELECTEDCOUNT */, IntPtr.Zero, IntPtr.Zero, 0x0003, 40, out count) == IntPtr.Zero ||
+                    count.ToUInt64() != 0;
             }
             catch { return false; }
         }
@@ -185,7 +229,7 @@ namespace GlassDesk
             catch { return null; }
         }
 
-        public static DesktopIconResult SetDesktopIconsVisible(bool visible)
+        public static DesktopIconResult SetDesktopIconsVisible(bool visible, uint timeout = 500)
         {
             if (!IsWindows) return DesktopIconResult.Unconfirmed;
             try
@@ -197,7 +241,7 @@ namespace GlassDesk
 
                 const uint command = 0x111, blockAndAbortIfHung = 0x0003;
                 UIntPtr result;
-                SendMessageTimeout(defView, command, new IntPtr(0x7402), IntPtr.Zero, blockAndAbortIfHung, 500, out result);
+                SendMessageTimeout(defView, command, new IntPtr(0x7402), IntPtr.Zero, blockAndAbortIfHung, timeout, out result);
                 return GetDesktopIconsVisible() == visible ? DesktopIconResult.Changed : DesktopIconResult.Unconfirmed;
             }
             catch { return DesktopIconResult.Unconfirmed; }
@@ -289,31 +333,78 @@ namespace GlassDesk
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
         static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory item);
         [StructLayout(LayoutKind.Sequential)] struct BITMAP { public int bmType, bmWidth, bmHeight, bmWidthBytes; public ushort bmPlanes, bmBitsPixel; public IntPtr bmBits; }
-        [DllImport("gdi32.dll")] static extern int GetObject(IntPtr h, int size, out BITMAP bm);
+        [StructLayout(LayoutKind.Sequential)] struct BitmapInfoHeader
+        {
+            public uint Size;
+            public int Width, Height;
+            public ushort Planes, BitsPerPixel;
+            public uint Compression, ImageSize;
+            public int XPelsPerMeter, YPelsPerMeter;
+            public uint ColorsUsed, ColorsImportant;
+        }
+        [DllImport("gdi32.dll", EntryPoint = "GetObjectW")] static extern int GetBitmapObject(IntPtr h, int size, out BITMAP bitmap);
+        [DllImport("gdi32.dll")]
+        static extern int GetDIBits(IntPtr dc, IntPtr bitmap, uint start, uint rows, IntPtr pixels, ref BitmapInfoHeader header, uint usage);
+        [ComImport, Guid("091162A4-BC96-411F-AAE8-C5122CD03363"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ISharedBitmap { [PreserveSig] int GetSharedBitmap(out IntPtr bitmap); }
+        [ComImport, Guid("F676C15D-596A-4CE2-8234-33996F445DB1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IThumbnailCache
+        {
+            [PreserveSig] int GetThumbnail(IntPtr item, uint size, uint flags, out ISharedBitmap bitmap, IntPtr cacheFlags, IntPtr thumbnailId);
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHCreateItemFromParsingName", ExactSpelling = true)]
+        static extern int CreateShellItem(string path, IntPtr binding, ref Guid iid, out IntPtr item);
+
+        static Bitmap CopyShellImage(IntPtr handle, bool thumbnail)
+        {
+            BITMAP bm;
+            if (GetBitmapObject(handle, Marshal.SizeOf(typeof(BITMAP)), out bm) == 0) return null;
+            if (bm.bmBitsPixel != 32) return Image.FromHbitmap(handle);
+            int w = bm.bmWidth, h = Math.Abs(bm.bmHeight);
+            var result = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            bool hasAlpha = !thumbnail;
+            bool copied;
+            try
+            {
+                var data = result.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+                try
+                {
+                    // GetObject reports a positive height for either orientation.
+                    // Ask GDI to convert directly to a top-down image.
+                    var header = new BitmapInfoHeader
+                    {
+                        Size = (uint)Marshal.SizeOf(typeof(BitmapInfoHeader)), Width = w, Height = -h, Planes = 1, BitsPerPixel = 32
+                    };
+                    IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+                    try { copied = dc != IntPtr.Zero && GetDIBits(dc, handle, 0, (uint)h, data.Scan0, ref header, 0) == h; }
+                    finally { if (dc != IntPtr.Zero) DeleteDC(dc); }
+                    if (thumbnail && copied)
+                    {
+                        var row = new byte[w * 4];
+                        for (int y = 0; y < h && !hasAlpha; y++)
+                        {
+                            Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
+                            for (int x = 3; x < row.Length && !hasAlpha; x += 4) hasAlpha = row[x] != 0;
+                        }
+                    }
+                }
+                finally { result.UnlockBits(data); }
+                if (copied && hasAlpha) return result;
+            }
+            catch { result.Dispose(); throw; }
+            result.Dispose();
+            return Image.FromHbitmap(handle);
+        }
 
         /// <summary>A crisp icon at the given size, with transparency and without the shortcut-arrow box. Null if Windows can't give one.</summary>
-        static Bitmap GetLargeIcon(string path, int size)
+        static Bitmap GetShellImage(string path, int size, int flags)
         {
             IShellItemImageFactory f = null; IntPtr hbm = IntPtr.Zero;
             try
             {
                 SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out f);
-                // 0x4 = icon only (not a photo thumbnail), 0x1 = allow a bigger image scaled down
-                if (f.GetImage(new SIZE(size, size), 0x4 | 0x1, out hbm) != 0 || hbm == IntPtr.Zero) return null;
-                BITMAP bm;
-                if (GetObject(hbm, Marshal.SizeOf(typeof(BITMAP)), out bm) == 0 || bm.bmBits == IntPtr.Zero || bm.bmBitsPixel != 32) return null;
-                int w = bm.bmWidth, h = Math.Abs(bm.bmHeight);
-                var outp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                var data = outp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                var row = new byte[w * 4];
-                for (int y = 0; y < h; y++)
-                {
-                    int srcRow = bm.bmHeight > 0 ? h - 1 - y : y;   // positive height = stored bottom-up
-                    Marshal.Copy(new IntPtr(bm.bmBits.ToInt64() + (long)srcRow * bm.bmWidthBytes), row, 0, row.Length);
-                    Marshal.Copy(row, 0, new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), row.Length);
-                }
-                outp.UnlockBits(data);
-                return outp;
+                if (f.GetImage(new SIZE(size, size), flags, out hbm) != 0 || hbm == IntPtr.Zero) return null;
+                return CopyShellImage(hbm, false);
             }
             catch { return null; }
             finally
@@ -326,7 +417,7 @@ namespace GlassDesk
         public static Bitmap GetShellIcon(string path)
         {
             if (!IsWindows) return null;
-            Bitmap big = GetLargeIcon(path, 96);
+            Bitmap big = GetShellImage(path, 96, 0x4 | 0x1 /* ICONONLY | BIGGERSIZEOK */);
             if (big != null) return big;
             try
             {
@@ -341,6 +432,122 @@ namespace GlassDesk
                 return bmp;
             }
             catch { return null; }
+        }
+
+        public static Bitmap GetImageThumbnail(string path)
+        {
+            const int size = 128;
+            return LoadScaledImage(path, size) ?? (IsWindows ? GetCachedThumbnail(path, size) : null);
+        }
+
+        // Get the image pixels without Explorer's icon adornments, including formats
+        // supplied through Windows thumbnail providers instead of GDI+ codecs.
+        static Bitmap GetCachedThumbnail(string path, int size)
+        {
+            IThumbnailCache cache = null;
+            ISharedBitmap shared = null;
+            IntPtr item = IntPtr.Zero;
+            try
+            {
+                Guid shellItem = new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+                if (CreateShellItem(path, IntPtr.Zero, ref shellItem, out item) != 0) return null;
+                cache = (IThumbnailCache)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("50EF4544-AC9F-4A8E-B21B-8A26180DB13F")));
+                IntPtr bitmap;
+                if (cache.GetThumbnail(item, (uint)size, 0, out shared, IntPtr.Zero, IntPtr.Zero) != 0 ||
+                    shared == null || shared.GetSharedBitmap(out bitmap) != 0 || bitmap == IntPtr.Zero) return null;
+                return CopyShellImage(bitmap, true);
+            }
+            catch { return null; }
+            finally
+            {
+                if (shared != null) Marshal.ReleaseComObject(shared);
+                if (cache != null) Marshal.ReleaseComObject(cache);
+                if (item != IntPtr.Zero) Marshal.Release(item);
+            }
+        }
+
+        public static Bitmap LoadScaledImage(string path, int size)
+        {
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var image = Image.FromStream(stream, false, false))
+                {
+                    // GDI+ decodes the stored pixels without applying the camera orientation.
+                    if (Array.IndexOf(image.PropertyIdList, 0x0112) >= 0)
+                    {
+                        byte[] orientation = image.GetPropertyItem(0x0112).Value;
+                        if (orientation.Length >= 2)
+                        {
+                            int mode = orientation[0] == 0 ? orientation[1] : orientation[0];
+                            switch (mode)
+                            {
+                                case 2: image.RotateFlip(RotateFlipType.RotateNoneFlipX); break;
+                                case 3: image.RotateFlip(RotateFlipType.Rotate180FlipNone); break;
+                                case 4: image.RotateFlip(RotateFlipType.Rotate180FlipX); break;
+                                case 5: image.RotateFlip(RotateFlipType.Rotate90FlipX); break;
+                                case 6: image.RotateFlip(RotateFlipType.Rotate90FlipNone); break;
+                                case 7: image.RotateFlip(RotateFlipType.Rotate270FlipX); break;
+                                case 8: image.RotateFlip(RotateFlipType.Rotate270FlipNone); break;
+                            }
+                        }
+                    }
+                    float scale = Math.Min(1f, (float)size / Math.Max(image.Width, image.Height));
+                    return new Bitmap(image, Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
+                }
+            }
+            catch { return null; }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);
+        [DllImport("kernel32.dll")] static extern uint SizeofResource(IntPtr module, IntPtr resource);
+        [DllImport("kernel32.dll")] static extern IntPtr LoadResource(IntPtr module, IntPtr resource);
+        [DllImport("kernel32.dll")] static extern IntPtr LockResource(IntPtr resource);
+        [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr module);
+
+        public static bool HasElevationBadge(string path, string extension)
+        {
+            try
+            {
+                if (extension == ".lnk")
+                    using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var reader = new BinaryReader(stream))
+                    {
+                        if (reader.ReadUInt32() != 0x4c) return false;
+                        stream.Position = 20;
+                        return (reader.ReadUInt32() & 0x2000) != 0; // RunAsUser in ShellLinkHeader.LinkFlags
+                    }
+                if (extension != ".exe" || !IsWindows) return false;
+                const uint dataAndResources = 0x02 | 0x20;
+                IntPtr module = LoadLibraryEx(path, IntPtr.Zero, dataAndResources);
+                if (module == IntPtr.Zero) return false;
+                try
+                {
+                    IntPtr manifest = FindResource(module, new IntPtr(1), new IntPtr(24));
+                    if (manifest == IntPtr.Zero) return false;
+                    uint size = SizeofResource(module, manifest);
+                    if (size == 0 || size > 256 * 1024) return false;
+                    IntPtr resource = LoadResource(module, manifest);
+                    IntPtr bytes = resource == IntPtr.Zero ? IntPtr.Zero : LockResource(resource);
+                    if (bytes == IntPtr.Zero) return false;
+                    var data = new byte[(int)size];
+                    Marshal.Copy(bytes, data, 0, data.Length);
+                    using (var stream = new MemoryStream(data))
+                    using (var xml = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
+                        while (xml.Read())
+                            if (xml.NodeType == XmlNodeType.Element && xml.LocalName == "requestedExecutionLevel")
+                            {
+                                string level = xml.GetAttribute("level");
+                                return level == "requireAdministrator" || level == "highestAvailable";
+                            }
+                }
+                finally { FreeLibrary(module); }
+            }
+            catch { }
+            return false;
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

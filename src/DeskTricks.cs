@@ -1,5 +1,5 @@
 // GlassDesk 2.2 - two desktop tricks:
-//  • Double-click an empty spot on the desktop: every fence, widget and desktop icon fades away, for a
+//  • Double-click an empty spot on the desktop: every fence, widget and desktop icon hides, for a
 //    clean wallpaper (screenshots, video calls). Double-click again and they come back.
 //  • Peek (Ctrl + Alt + Space): your fences and widgets come up on top of your open apps for a moment.
 //    Pick a file, press Esc or click outside them, and they go back behind your windows.
@@ -15,7 +15,6 @@ namespace GlassDesk
 {
     internal sealed class DesktopDoubleClick : IDisposable
     {
-        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
         [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
         [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
@@ -26,13 +25,13 @@ namespace GlassDesk
 
         readonly App app;
         readonly Timer timer;
-        bool wasDown, armed;
+        bool wasDown;
         int lastDownAt; Point lastDownPt;
 
         public DesktopDoubleClick(App app)
         {
             this.app = app;
-            timer = new Timer { Interval = 25 };
+            timer = new Timer { Interval = 15 };
             timer.Tick += delegate { Check(); };
         }
         public bool Enabled { get { return timer.Enabled; } set { if (value && Native.IsWindows) timer.Start(); else timer.Stop(); } }
@@ -55,26 +54,20 @@ namespace GlassDesk
         void Check()
         {
             int vk = GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 2 : 1;
-            bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+            bool down = Native.GetAsyncKeyState(vk) < 0;
             if (down == wasDown) return;
             wasDown = down;
+            if (!down) return;
             Point p = Cursor.Position;
-            if (down)
+            if (!OnDesktop(p)) { lastDownAt = 0; return; }
+            int now = Environment.TickCount;
+            int dx = GetSystemMetrics(36 /* SM_CXDOUBLECLK */), dy = GetSystemMetrics(37);
+            if (lastDownAt != 0 && unchecked(now - lastDownAt) <= GetDoubleClickTime() && Math.Abs(p.X - lastDownPt.X) <= dx && Math.Abs(p.Y - lastDownPt.Y) <= dy)
             {
-                if (!OnDesktop(p)) { lastDownAt = 0; armed = false; return; }
-                int now = Environment.TickCount;
-                int dx = GetSystemMetrics(36 /* SM_CXDOUBLECLK */), dy = GetSystemMetrics(37);
-                if (lastDownAt != 0 && unchecked(now - lastDownAt) <= GetDoubleClickTime() && Math.Abs(p.X - lastDownPt.X) <= dx && Math.Abs(p.Y - lastDownPt.Y) <= dy)
-                { armed = true; lastDownAt = 0; }
-                else { lastDownAt = now; lastDownPt = p; }
+                lastDownAt = 0;
+                if (!Native.DesktopIconSelected()) app.ToggleClean();
             }
-            else if (armed)
-            {
-                armed = false;
-                // a double-click on an icon opens it; only an empty spot (nothing selected) hides everything
-                if (Native.DesktopIconSelected()) return;
-                app.ToggleClean();
-            }
+            else { lastDownAt = now; lastDownPt = p; }
         }
     }
 

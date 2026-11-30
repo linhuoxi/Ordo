@@ -7,7 +7,6 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace GlassDesk
@@ -109,8 +108,13 @@ namespace GlassDesk
         public bool Wanted = true;     // should this window be shown with current settings
         protected Size MinPanel = new Size(150, 50);
 
-        bool armed, dragging, resizing, hoverGrip, hoverPanel;
+        bool armed, dragging, resizing;
         Point downScreen; Rectangle downBounds; float downZoom = 1f;
+        Rectangle resizeWorkArea;
+        Timer resizeTimer;
+        Point resizePoint;
+        bool resizePending;
+        ResizeEdges hoverGrip, zone;
 
         protected GlassWindow(App app, string id)
         {
@@ -139,11 +143,16 @@ namespace GlassDesk
 
         public void SetPanelBounds(Rectangle r)
         {
-            pad = App.Theme.S(14);   // GlassDesk paints its own blur now, so every style keeps its soft shadow
-            Bounds = new Rectangle(r.X - pad, r.Y - pad, r.Width + 2 * pad, r.Height + 2 * pad);
-            Panel = new Rectangle(pad, pad, r.Width, r.Height);
+            SetGeometry(r);
             ApplyStyle();
             Redraw();
+        }
+
+        void SetGeometry(Rectangle r)
+        {
+            pad = App.Theme.S(14);
+            Panel = new Rectangle(pad, pad, r.Width, r.Height);
+            Bounds = new Rectangle(r.X - pad, r.Y - pad, r.Width + 2 * pad, r.Height + 2 * pad);
         }
 
         /// <summary>Window size the panel wants (widgets have a fixed size, fences use saved size).</summary>
@@ -155,10 +164,18 @@ namespace GlassDesk
             ApplyStyle();
         }
 
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            frameReady = false;
+            base.OnHandleDestroyed(e);
+        }
+
         public void ApplyStyle()
         {
-            if (!Native.IsWindows || !IsHandleCreated) return;
-            Native.SetOwner(Handle, Cfg.KeepBehindWindows ? Native.DesktopOwner() : IntPtr.Zero);
+            if (!Native.IsWindows || !IsHandleCreated || App.Peeking) return;
+            IntPtr owner = Cfg.KeepBehindWindows ? Native.DesktopOwner() : IntPtr.Zero;
+            if (Native.GetWindow(Handle, 4 /* GW_OWNER */) == owner) return;
+            Native.SetOwner(Handle, owner);
             if (Cfg.KeepBehindWindows)
                 Native.SetWindowPos(Handle, Native.HWND_BOTTOM, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }
@@ -171,7 +188,7 @@ namespace GlassDesk
         /// <summary>Paints the matching piece of the blurred wallpaper inside the panel: the actual glass blur.</summary>
         protected abstract void PaintContent(Graphics g);
         protected virtual bool MacLook { get { return false; } }
-        protected float PanelRadius { get { return Design.PanelRadius; } }
+        protected virtual float PanelRadius { get { return Design.PanelRadius; } }
         /// <summary>The card behind a macOS-style widget; the weather widget paints a sky instead.</summary>
         protected virtual void PaintMacBack(Graphics g, GraphicsPath path, RectangleF pr)
         {
@@ -231,13 +248,13 @@ namespace GlassDesk
         protected readonly List<KeyValuePair<RectangleF, string>> tabRects = new List<KeyValuePair<RectangleF, string>>();
 
         /// <summary>Draws the stack's tabs inside the area; returns false when this panel isn't stacked.</summary>
-        protected bool DrawTabs(Graphics g, RectangleF area)
+        protected bool DrawTabs(Graphics g, RectangleF area, Font font = null, Color? inkColor = null, bool shadow = false)
         {
             tabRects.Clear();
             var members = App.GroupMembers(Id);
             if (members.Count < 2) return false;
-            float x = area.X, th = Math.Min(area.Height - T.Sf(6), T.Sf(26)), ty = area.Y + (area.Height - th) / 2;
-            var f = Gfx.F(T.FontName, T.Sf(12.5f), FontStyle.Bold);
+            var f = font ?? Gfx.F(T.FontName, T.Sf(12.5f), FontStyle.Bold);
+            float x = area.X, th = Math.Min(area.Height - T.Sf(6), Math.Max(T.Sf(26), f.GetHeight(g) + T.Sf(8))), ty = area.Y + (area.Height - th) / 2;
             float want = 0;
             foreach (var m in members) want += Math.Min(T.Sf(150), g.MeasureString(m.Value, f).Width + T.Sf(18)) + T.Sf(6);
             float squeeze = want > area.Width ? area.Width / want : 1f;
@@ -255,9 +272,14 @@ namespace GlassDesk
             if (!curR.IsEmpty) Gfx.FillRound(g, T.Accent, curR, T.Sf(Design.ControlRadius));
             foreach (var t in tabRects)
             {
-                Color ink = t.Value == Id ? (T.Dark ? Design.Gray(18) : Color.White) : T.Text;
+                Color ink = t.Value == Id ? (T.Dark ? Design.Gray(18) : Color.White) : inkColor ?? T.Text;
+                RectangleF label = RectangleF.Inflate(t.Key, -T.Sf(4), 0);
+                string name = members.Find(mm => mm.Key == t.Value).Value;
+                if (shadow && t.Value != Id)
+                    using (var tint = new SolidBrush(Color.FromArgb(128, Color.Black)))
+                        g.DrawString(name, f, tint, new RectangleF(label.X, label.Y + 1, label.Width, label.Height), sf);
                 using (var b = new SolidBrush(ink))
-                    g.DrawString(members.Find(mm => mm.Key == t.Value).Value, f, b, RectangleF.Inflate(t.Key, -T.Sf(4), 0), sf);
+                    g.DrawString(name, f, b, label, sf);
             }
             sf.Dispose();
             return true;
@@ -319,6 +341,12 @@ namespace GlassDesk
         public Bitmap RenderBitmap()
         {
             var bmp = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), PixelFormat.Format32bppArgb);
+            try { PaintFrame(bmp); return bmp; }
+            catch { bmp.Dispose(); throw; }
+        }
+
+        void PaintFrame(Bitmap bmp)
+        {
             using (var g = Graphics.FromImage(bmp))
             {
                 Gfx.Setup(g);
@@ -358,27 +386,50 @@ namespace GlassDesk
                     }
                 }
                 PaintOverlay(g);
-                if (Resizable && (hoverPanel || resizing) && !LayoutLocked) DrawGrip(g);
+                if ((hoverGrip != ResizeEdges.None || resizing) && !LayoutLocked) DrawGrip(g);
             }
-            return bmp;
         }
 
-        /// <summary>Two little curved lines in the corner, shown on hover, so you can see where to resize.</summary>
+        /// <summary>Shows where the edge or corner can be grabbed.</summary>
         void DrawGrip(Graphics g)
         {
-            float r = T.S(PanelRadius);
-            float x = Panel.Right, y = Panel.Bottom;
-            int a = hoverGrip || resizing ? 230 : 120;
-            using (var pen = new Pen(Color.FromArgb(a, hoverGrip || resizing ? T.Accent : T.Text), App.Theme.Sf(2.2f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            ResizeEdges edge = resizing ? zone : hoverGrip;
+            if (edge == ResizeEdges.None) return;
+            float inset = App.Theme.Sf(4), length = App.Theme.Sf(7);
+            bool left = (edge & ResizeEdges.Left) != 0, right = (edge & ResizeEdges.Right) != 0;
+            bool top = (edge & ResizeEdges.Top) != 0, bottom = (edge & ResizeEdges.Bottom) != 0;
+            using (var pen = new Pen(Color.FromArgb(200, T.Text), App.Theme.Sf(1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                for (int i = 0; i < 2; i++)
+                if ((left || right) && (top || bottom))
                 {
-                    float o = App.Theme.Sf(5 + i * 5);
-                    float rr = Math.Max(App.Theme.Sf(6), r - o);
-                    var box = new RectangleF(x - o - rr * 2, y - o - rr * 2, rr * 2, rr * 2);
-                    g.DrawArc(pen, box, 10, 70);
+                    float step = Math.Max(length + inset, T.Sf(PanelRadius) * 0.42f);
+                    float x = left ? Panel.Left : Panel.Right, y = top ? Panel.Top : Panel.Bottom;
+                    int sx = left ? 1 : -1, sy = top ? 1 : -1;
+                    g.DrawLine(pen, x + sx * (step - length), y + sy * (step + length),
+                        x + sx * (step + length), y + sy * (step - length));
+                }
+                else if (left || right)
+                {
+                    float x = left ? Panel.Left + inset : Panel.Right - inset, y = Panel.Y + Panel.Height / 2f;
+                    g.DrawLine(pen, x, y - length, x, y + length);
+                }
+                else
+                {
+                    float x = Panel.X + Panel.Width / 2f, y = top ? Panel.Top + inset : Panel.Bottom - inset;
+                    g.DrawLine(pen, x - length, y, x + length, y);
                 }
             }
+        }
+
+        protected virtual Color PanelFill { get { return T.Tint; } }
+        protected virtual bool DrawPanelShadow { get { return true; } }
+        protected virtual bool DrawPanelBorder { get { return true; } }
+        protected virtual byte PanelOpacity { get { return 255; } }
+        protected bool MouseOverPanel { get { return hoverWanted; } }
+
+        protected virtual void PaintPanelSurface(Graphics g, RectangleF bounds, float radius, Color stroke)
+        {
+            Design.Surface(g, bounds, radius, PanelFill, stroke);
         }
 
         void DrawChrome(Graphics g)
@@ -386,7 +437,7 @@ namespace GlassDesk
             var bounds = new RectangleF(Panel.X + 0.5f, Panel.Y + 0.5f, Panel.Width - 1, Panel.Height - 1);
             if (bounds.Width < 4 || bounds.Height < 4) return;
             float radius = T.S(PanelRadius);
-            if (pad > 0)
+            if (DrawPanelShadow && pad > 0)
                 for (int i = pad; i >= 2; i -= 2)
                 {
                     float weight = 1f - (float)i / pad;
@@ -396,11 +447,11 @@ namespace GlassDesk
                     using (var pen = new Pen(Color.FromArgb((int)(24 * weight * weight), Color.Black), 1.5f))
                         g.DrawPath(pen, outline);
                 }
-            Color line = hover > 0.1f ? Design.Gray(T.Dark ? 102 : 163) : T.Border;
-            Design.Surface(g, bounds, radius, T.Tint, line);
+            Color line = hoverWanted ? Design.Gray(T.Dark ? 102 : 163) : T.Border;
+            PaintPanelSurface(g, bounds, radius, DrawPanelBorder ? line : Color.Transparent);
         }
 
-        int animStartTick, animDir;
+        int animStartTick;
         System.Windows.Forms.Timer animTimer;
         Bitmap animLayer;
         const int AnimMs = 320;
@@ -409,13 +460,9 @@ namespace GlassDesk
         float AnimProgress { get { if (animTimer == null || !animTimer.Enabled) return 1f; return Math.Min(1f, (Environment.TickCount - animStartTick) / (float)AnimMs); } }
         /// <summary>Content above this line (a fence's title) stays put while the rest slides.</summary>
         protected virtual int AnimTop { get { return Panel.Y; } }
-        public void PlayEnter(int dir)
+        void PlayEnter()
         {
-            // switching inside a stack has its own slide, so skip the fade-in
-            if (fadeTimer != null) fadeTimer.Stop();
-            fadeDone = null; fadeAlpha = 255;
-            if (IsHandleCreated) Native.SetLayeredAlpha(Handle, 255);
-            animDir = dir >= 0 ? 1 : -1; animStartTick = Environment.TickCount;
+            animStartTick = Environment.TickCount;
             if (animLayer != null) { animLayer.Dispose(); animLayer = null; }
             if (animTimer == null)
             {
@@ -433,114 +480,95 @@ namespace GlassDesk
             animTimer.Start();
         }
 
+        internal void ShowPrepared(bool animateContent, bool reuseFrame = false)
+        {
+            if (animateContent) PlayEnter();
+            if (animateContent || !reuseFrame || !frameReady || presentedOpacity != PanelOpacity) RedrawBeforeShow();
+            Show();
+        }
+
         /// <summary>Draws the panel even while it is hidden, so it has the right picture the moment it shows.</summary>
         public void RedrawBeforeShow()
         {
             if (!Native.IsWindows || Width <= 0 || Height <= 0) return;
             if (!IsHandleCreated) CreateHandle();
-            using (var bmp = RenderBitmap()) Push(bmp);
-            snapDirty = true;
+            RenderAndPresent();
         }
+
+        internal void InvalidateFrame() { frameReady = false; snapDirty = true; }
 
         public void Redraw()
         {
+            InvalidateFrame();
             if (!Native.IsWindows || !IsHandleCreated || !Visible || Width <= 0 || Height <= 0) return;
             if (App.Paused) { App.MarkDirty(this); return; }
-            using (var bmp = RenderBitmap()) Push(bmp);
+            RenderAndPresent();
+        }
+
+        bool frameReady;
+        byte presentedOpacity;
+        void RenderAndPresent()
+        {
+            var surface = App.PanelSurface;
+            var bmp = surface.GetBitmap(Width, Height);
+            if (bmp != null)
+            {
+                PaintFrame(bmp);
+                frameReady = Present(surface.DeviceContext, bmp.Size);
+            }
+            else
+                using (var fallback = RenderBitmap()) frameReady = Push(fallback);
+            presentedOpacity = PanelOpacity;
             snapDirty = true;
         }
 
-        // ---- smooth appearance: panels fade in when they show up, fade out when hidden together,
-        // and glow a little brighter while the mouse is over them ----
-        byte fadeAlpha = 255;
-        System.Windows.Forms.Timer fadeTimer;
-        int fadeStart, fadeMs; float fadeFrom, fadeTo; Action fadeDone;
-        bool Smooth { get { return !Cfg.LowPower && !App.Preview; } }
-
-        public void FadeTo(float target, int ms, Action done)
-        {
-            if (!IsHandleCreated || !Smooth) { fadeAlpha = (byte)(target * 255); if (IsHandleCreated) Native.SetLayeredAlpha(Handle, fadeAlpha); if (done != null) done(); return; }
-            if (fadeTimer == null)
-            {
-                fadeTimer = new System.Windows.Forms.Timer { Interval = 15 };
-                fadeTimer.Tick += delegate
-                {
-                    float t = Math.Min(1f, (Environment.TickCount - fadeStart) / (float)Math.Max(1, fadeMs));
-                    float e = fadeTo > fadeFrom ? Ease(t) : t * t;   // ease out when appearing, ease in when leaving
-                    fadeAlpha = (byte)Math.Round(255 * (fadeFrom + (fadeTo - fadeFrom) * e));
-                    Native.SetLayeredAlpha(Handle, fadeAlpha);
-                    if (t >= 1f) { fadeTimer.Stop(); var d = fadeDone; fadeDone = null; if (d != null) d(); }
-                };
-            }
-            fadeTimer.Stop();
-            fadeFrom = fadeAlpha / 255f; fadeTo = target; fadeMs = ms; fadeStart = Environment.TickCount; fadeDone = done;
-            fadeTimer.Start();
-        }
-
-        protected override void SetVisibleCore(bool value)
-        {
-            // start see-through so there's no flash before the fade-in begins
-            if (value && !Visible && Smooth && IsHandleCreated) { fadeAlpha = 0; Native.SetLayeredAlpha(Handle, 0); }
-            base.SetVisibleCore(value);
-        }
-
-        protected override void OnVisibleChanged(EventArgs e)
-        {
-            if (Visible && Smooth && IsHandleCreated && fadeAlpha == 0)
-            {
-                // a small delay per panel so they appear one after another, not all at once
-                int delay = Math.Min(160, (Math.Abs(Id.GetHashCode()) % 6) * 30);
-                var t0 = new System.Windows.Forms.Timer { Interval = Math.Max(1, delay) };
-                t0.Tick += delegate { t0.Stop(); t0.Dispose(); if (fadeAlpha < 255 && Visible) FadeTo(1f, 260, null); };
-                t0.Start();
-            }
-            base.OnVisibleChanged(e);
-        }
-
-        float hover;                          // 0..1, animated
         bool hoverWanted;
-        System.Windows.Forms.Timer hoverTimer;
         void SetHover(bool on)
         {
             if (hoverWanted == on) return;
             hoverWanted = on;
-            if (!Smooth) { hover = on ? 1 : 0; Redraw(); return; }
-            if (hoverTimer == null)
-            {
-                hoverTimer = new System.Windows.Forms.Timer { Interval = 30 };
-                hoverTimer.Tick += delegate
-                {
-                    float target = hoverWanted ? 1f : 0f;
-                    hover += Math.Sign(target - hover) * 0.25f;
-                    if (Math.Abs(hover - target) < 0.13f) { hover = target; hoverTimer.Stop(); }
-                    Redraw();
-                };
-            }
-            hoverTimer.Start();
+            Redraw();
         }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); SetHover(true); }
 
-        void Push(Bitmap bmp)
+        bool Present(IntPtr dc, Size dimensions)
         {
-            IntPtr screen = Native.GetDC(IntPtr.Zero);
-            IntPtr mem = Native.CreateCompatibleDC(screen);
+            var size = new Native.SIZE(dimensions.Width, dimensions.Height);
+            var src = new Native.POINT(0, 0);
+            var dst = new Native.POINT(Left, Top);
+            var blend = new Native.BLENDFUNCTION { BlendOp = Native.AC_SRC_OVER, SourceConstantAlpha = PanelOpacity, AlphaFormat = Native.AC_SRC_ALPHA };
+            return Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, dc, ref src, 0, ref blend, Native.ULW_ALPHA);
+        }
+
+        bool Push(Bitmap bmp)
+        {
+            IntPtr mem = Native.CreateCompatibleDC(IntPtr.Zero);
+            if (mem == IntPtr.Zero) return false;
             IntPtr hb = IntPtr.Zero, old = IntPtr.Zero;
             try
             {
                 hb = bmp.GetHbitmap(Color.FromArgb(0));
                 old = Native.SelectObject(mem, hb);
-                var size = new Native.SIZE(bmp.Width, bmp.Height);
-                var src = new Native.POINT(0, 0);
-                var dst = new Native.POINT(Left, Top);
-                var blend = new Native.BLENDFUNCTION { BlendOp = Native.AC_SRC_OVER, SourceConstantAlpha = fadeAlpha, AlphaFormat = Native.AC_SRC_ALPHA };
-                Native.UpdateLayeredWindow(Handle, screen, ref dst, ref size, mem, ref src, 0, ref blend, Native.ULW_ALPHA);
+                return Present(mem, bmp.Size);
             }
             finally
             {
-                Native.ReleaseDC(IntPtr.Zero, screen);
                 if (hb != IntPtr.Zero) { Native.SelectObject(mem, old); Native.DeleteObject(hb); }
                 Native.DeleteDC(mem);
             }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (resizeTimer != null) resizeTimer.Dispose();
+                if (animTimer != null) animTimer.Dispose();
+                if (animLayer != null) animLayer.Dispose();
+                if (snap != null) snap.Dispose();
+                liquid.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         protected override void OnPaint(PaintEventArgs e) { }
@@ -556,24 +584,48 @@ namespace GlassDesk
         protected virtual void OnRolledClick() { }
         protected virtual void OnHover(Point p) { }
         protected virtual void OnWheel(int delta) { }
-        protected virtual bool OnModifiedWheel(int delta) { return false; }
+        protected virtual bool OnControlWheel(int delta) { return false; }
         protected virtual void OnResized() { }
+        protected virtual bool ResizeFromAnyEdge { get { return false; } }
+        protected virtual bool ResizeHeight { get { return true; } }
+        protected bool IsResizing { get { return resizing; } }
 
         public bool LayoutLocked { get { return Cfg.LockPositions || Cfg.LockedPanels.Contains(Id); } }
-        protected bool InGrip(Point p) { return !LayoutLocked && ResizeZone(p) != 0; }
+        protected bool InGrip(Point p) { return ResizeZone(p) != ResizeEdges.None; }
 
-        /// <summary>Where a resize would start: 1 = right edge, 2 = bottom edge, 3 = bottom-right corner, 0 = not on an edge.</summary>
-        protected int ResizeZone(Point p)
+        [Flags]
+        protected enum ResizeEdges { None = 0, Right = 1, Bottom = 2, Left = 4, Top = 8 }
+
+        protected ResizeEdges ResizeZone(Point p)
         {
-            if (!Resizable || p.X < Panel.X || p.Y < Panel.Y || p.X > Panel.Right + 1 || p.Y > Panel.Bottom + 1) return 0;
-            int corner = App.Theme.S(20), edge = App.Theme.S(7);
-            bool right = p.X >= Panel.Right - edge, bottom = p.Y >= Panel.Bottom - edge;
-            if ((p.X >= Panel.Right - corner && p.Y >= Panel.Bottom - corner) || (right && bottom)) return 3;
-            if (right) return 1;
-            if (bottom) return 2;
-            return 0;
+            if (!Resizable || LayoutLocked || !Panel.Contains(p)) return ResizeEdges.None;
+            int edge = App.Theme.S(ResizeFromAnyEdge ? 12 : 7);
+            int corner = App.Theme.S(ResizeFromAnyEdge ? 26 : 20);
+            bool left = ResizeFromAnyEdge && p.X - Panel.Left < Panel.Right - p.X;
+            bool top = ResizeFromAnyEdge && p.Y - Panel.Top < Panel.Bottom - p.Y;
+            int dx = left ? p.X - Panel.Left : Panel.Right - p.X;
+            int dy = top ? p.Y - Panel.Top : Panel.Bottom - p.Y;
+            ResizeEdges horizontal = left ? ResizeEdges.Left : ResizeEdges.Right;
+            ResizeEdges vertical = ResizeHeight ? top ? ResizeEdges.Top : ResizeEdges.Bottom : ResizeEdges.None;
+            if (ResizeHeight && dx <= corner && dy <= corner) return horizontal | vertical;
+            return (dx <= edge ? horizontal : ResizeEdges.None) | (dy <= edge ? vertical : ResizeEdges.None);
         }
-        int zone;
+
+        static Cursor ResizeCursor(ResizeEdges edge)
+        {
+            switch (edge)
+            {
+                case ResizeEdges.Left:
+                case ResizeEdges.Right: return Cursors.SizeWE;
+                case ResizeEdges.Top:
+                case ResizeEdges.Bottom: return Cursors.SizeNS;
+                case ResizeEdges.Left | ResizeEdges.Top:
+                case ResizeEdges.Right | ResizeEdges.Bottom: return Cursors.SizeNWSE;
+                case ResizeEdges.Left | ResizeEdges.Bottom:
+                case ResizeEdges.Right | ResizeEdges.Top: return Cursors.SizeNESW;
+                default: return Cursors.Default;
+            }
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -581,42 +633,66 @@ namespace GlassDesk
             if (e.Button != MouseButtons.Left || LayoutLocked) return;
             downScreen = Cursor.Position; downBounds = PanelBounds; downZoom = Zoom;
             zone = ResizeZone(e.Location);
-            if (zone != 0) { resizing = true; Capture = true; }
+            if (zone != ResizeEdges.None)
+            {
+                resizeWorkArea = Screen.FromRectangle(downBounds).WorkingArea;
+                resizing = true; Capture = true;
+            }
             else if (IsDragArea(e.Location)) { armed = true; Capture = true; }
+        }
+
+        Rectangle ResizeBounds(Point screen)
+        {
+            int dx = screen.X - downScreen.X, dy = screen.Y - downScreen.Y;
+            int left = downBounds.Left, top = downBounds.Top, right = downBounds.Right, bottom = downBounds.Bottom;
+            int minWidth = T.S(MinPanel.Width), minHeight = T.S(MinPanel.Height);
+            if ((zone & ResizeEdges.Left) != 0) left = Math.Min(right - minWidth, Math.Max(left + dx, resizeWorkArea.Left));
+            if ((zone & ResizeEdges.Right) != 0) right = Math.Max(left + minWidth, Math.Min(right + dx, resizeWorkArea.Right));
+            if ((zone & ResizeEdges.Top) != 0) top = Math.Min(bottom - minHeight, Math.Max(top + dy, resizeWorkArea.Top));
+            if ((zone & ResizeEdges.Bottom) != 0) bottom = Math.Max(top + minHeight, Math.Min(bottom + dy, resizeWorkArea.Bottom));
+            return Rectangle.FromLTRB(left, top, right, bottom);
+        }
+
+        bool ApplyPendingResize()
+        {
+            if (!resizePending) return false;
+            resizePending = false;
+            Rectangle bounds;
+            if (ZoomResize)
+            {
+                // keep the widget's shape and scale everything inside it
+                float bw = downBounds.Width / downZoom, bh = downBounds.Height / downZoom;
+                float zx = (downBounds.Width + resizePoint.X - downScreen.X) / bw;
+                float zy = (downBounds.Height + resizePoint.Y - downScreen.Y) / bh;
+                float z = zone == ResizeEdges.Right ? zx : zone == ResizeEdges.Bottom ? zy : Math.Max(zx, zy);
+                Zoom = Math.Max(0.6f, Math.Min(2.2f, (float)Math.Round(z * 50) / 50f));
+                bounds = new Rectangle(downBounds.Location, new Size((int)Math.Round(bw * Zoom), (int)Math.Round(bh * Zoom)));
+            }
+            else bounds = ResizeBounds(resizePoint);
+            if (bounds == PanelBounds) return false;
+            SetGeometry(bounds);
+            OnResized();
+            Redraw();
+            return true;
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
             Point s = Cursor.Position;
-            int dx = s.X - downScreen.X, dy = s.Y - downScreen.Y;
-            if (resizing && ZoomResize)
-            {
-                // keep the widget's shape and scale everything inside it
-                float bw = downBounds.Width / downZoom, bh = downBounds.Height / downZoom;
-                float zx = (downBounds.Width + dx) / bw, zy = (downBounds.Height + dy) / bh;
-                float z = zone == 1 ? zx : zone == 2 ? zy : Math.Max(zx, zy);
-                Zoom = Math.Max(0.6f, Math.Min(2.2f, (float)Math.Round(z * 50) / 50f));
-                int zw = (int)Math.Round(bw * Zoom), zh = (int)Math.Round(bh * Zoom);
-                Size = new Size(zw + 2 * pad, zh + 2 * pad);
-                Panel = new Rectangle(pad, pad, zw, zh);
-                OnResized();
-                Redraw();
-                return;
-            }
             if (resizing)
             {
-                int w = zone == 2 ? downBounds.Width : Math.Max(T.S(MinPanel.Width), downBounds.Width + dx);
-                int h = zone == 1 ? downBounds.Height : Math.Max(T.S(MinPanel.Height), downBounds.Height + dy);
-                // never wider or taller than the screen it is on
-                Rectangle wa = Screen.FromRectangle(downBounds).WorkingArea;
-                w = Math.Min(w, wa.Right - downBounds.X); h = Math.Min(h, wa.Bottom - downBounds.Y);
-                Size = new Size(w + 2 * pad, h + 2 * pad);
-                Panel = new Rectangle(pad, pad, w, h);
-                OnResized();
-                Redraw();
+                resizePoint = s;
+                resizePending = true;
+                if (resizeTimer == null)
+                {
+                    resizeTimer = new Timer { Interval = 15 };
+                    resizeTimer.Tick += delegate { ApplyPendingResize(); };
+                }
+                if (!resizeTimer.Enabled) { ApplyPendingResize(); resizeTimer.Start(); }
                 return;
             }
+            int dx = s.X - downScreen.X, dy = s.Y - downScreen.Y;
             if (armed && !dragging && (Math.Abs(dx) > 4 || Math.Abs(dy) > 4)) dragging = true;
             if (dragging)
             {
@@ -628,12 +704,10 @@ namespace GlassDesk
                 if ((UsesBackdrop || LiquidOn) && Environment.TickCount - lastMoveDraw > 30) { lastMoveDraw = Environment.TickCount; Redraw(); }
                 return;
             }
-            int zn = LayoutLocked ? 0 : ResizeZone(e.Location);
-            bool g = zn != 0;
-            Cursor = zn == 1 ? Cursors.SizeWE : zn == 2 ? Cursors.SizeNS : zn == 3 ? Cursors.SizeNWSE : Cursors.Default;
-            if (Resizable && !hoverPanel) { hoverPanel = true; hoverGrip = g; Redraw(); }
-            else if (g != hoverGrip) { hoverGrip = g; Redraw(); }
-            if (!RolledUp) OnHover(e.Location);
+            ResizeEdges edge = ResizeZone(e.Location);
+            Cursor = ResizeCursor(edge);
+            if (hoverGrip != edge) { hoverGrip = edge; Redraw(); }
+            if (!RolledUp) OnHover(edge == ResizeEdges.None ? e.Location : new Point(-1, -1));
         }
 
         Rectangle Snap(Rectangle r)
@@ -661,7 +735,13 @@ namespace GlassDesk
         {
             base.OnMouseUp(e);
             bool wasMoving = dragging || resizing, wasDragging = dragging;
-            if (resizing && ZoomResize) App.SaveZoom(Id, Zoom);
+            if (resizing)
+            {
+                if (resizeTimer != null) resizeTimer.Stop();
+                resizing = false;
+                if (!ApplyPendingResize()) Redraw();
+                if (ZoomResize) App.SaveZoom(Id, Zoom);
+            }
             if (wasMoving) App.SavePosition(Id, PanelBounds);
             armed = dragging = resizing = false;
             Capture = false;
@@ -673,13 +753,13 @@ namespace GlassDesk
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {
             base.OnMouseDoubleClick(e);
-            if (e.Button == MouseButtons.Left && !RolledUp) OnDoubleClickAt(e.Location);
+            if (e.Button == MouseButtons.Left && !RolledUp && !InGrip(e.Location)) OnDoubleClickAt(e.Location);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (hoverPanel && !resizing) { hoverPanel = hoverGrip = false; Redraw(); }
+            if (hoverGrip != ResizeEdges.None && !resizing) { hoverGrip = ResizeEdges.None; Redraw(); }
             SetHover(false);
             OnHover(new Point(-1, -1));
         }
@@ -690,28 +770,18 @@ namespace GlassDesk
             OnWheel(e.Delta);
         }
 
-        const int WM_WINDOWPOSCHANGING = 0x46, WM_MOUSEACTIVATE = 0x21, WM_MOUSEWHEEL = 0x020A;
-        const int MK_SHIFT = 0x0004, MK_CONTROL = 0x0008;
+        const int WM_MOUSEACTIVATE = 0x21, WM_MOUSEWHEEL = 0x020A;
+        const int MK_CONTROL = 0x0008;
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == WM_MOUSEACTIVATE) { m.Result = new IntPtr(3); return; } // MA_NOACTIVATE
             if (m.Msg == WM_MOUSEWHEEL)
             {
                 long wheel = m.WParam.ToInt64();
-                if ((wheel & (MK_SHIFT | MK_CONTROL)) != 0 && OnModifiedWheel(unchecked((short)(wheel >> 16))))
+                if ((wheel & MK_CONTROL) != 0 && OnControlWheel(unchecked((short)(wheel >> 16))))
                 {
                     m.Result = IntPtr.Zero;
                     return;
-                }
-            }
-            if (m.Msg == WM_WINDOWPOSCHANGING && Cfg.KeepBehindWindows && Native.IsWindows && !App.Peeking)
-            {
-                var wp = (Native.WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(Native.WINDOWPOS));
-                // Moving, resizing or repainting a panel must keep its existing stacking order.
-                if ((wp.flags & Native.SWP_NOZORDER) == 0)
-                {
-                    wp.hwndInsertAfter = Native.HWND_BOTTOM;
-                    Marshal.StructureToPtr(wp, m.LParam, false);
                 }
             }
             base.WndProc(ref m);

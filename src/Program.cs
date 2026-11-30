@@ -200,7 +200,7 @@ namespace GlassDesk
                 string tall = Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_HEIGHT");
                 int height;
                 if (int.TryParse(tall, out height) && height > 0) f.Height = height;
-                foreach (int page in new[] { 3, 2, 0 })
+                foreach (int page in new[] { 3, 1, 2, 0 })
                 {
                     f.ShowPage(page);
                     Application.DoEvents();

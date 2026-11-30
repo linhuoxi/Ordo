@@ -1,5 +1,6 @@
 // GlassDesk - small modern controls for the settings window (toggle, slider, segmented, swatch, card, nav item)
 using System;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -126,13 +127,20 @@ namespace GlassDesk
     {
         public string[] Options; int sel;
         readonly float scale;
+        int columns;
         public Palette P;
         public event EventHandler SelectionChanged;
         public Segmented(Palette p, float k, string[] options, int selected) : base(AccessibleRole.Grouping)
         {
             P = p; scale = k; Options = options; sel = selected;
-            Size = new Size((int)(56 * k * options.Length), (int)(Design.ButtonHeight * k));
+            Arrange((int)(56 * k * options.Length), options.Length);
             Cursor = Cursors.Hand;
+        }
+        int RowHeight { get { return (int)(Design.ButtonHeight * scale); } }
+        public void Arrange(int width, int columns)
+        {
+            this.columns = Math.Max(1, Math.Min(Options.Length, columns));
+            Size = new Size(width, ((Options.Length + this.columns - 1) / this.columns) * RowHeight);
         }
         public int SelectedIndex
         {
@@ -145,33 +153,202 @@ namespace GlassDesk
             var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
             float radius = Design.ControlRadius * scale;
             Design.Surface(g, r, radius, P.Hover, P.Line);
-            float w = r.Width / Options.Length;
-            var pill = RectangleF.Inflate(new RectangleF(r.X + sel * w, r.Y, w, r.Height), -2 * scale, -2 * scale);
+            float w = r.Width / columns;
+            var pill = RectangleF.Inflate(Cell(sel, w), -2 * scale, -2 * scale);
             if (sel >= 0) Design.Surface(g, pill, radius - 2 * scale, P.Accent, Color.Transparent);
             for (int i = 0; i < Options.Length; i++)
                 using (var b = new SolidBrush(i == sel ? P.OnAccent : P.Text))
-                    g.DrawString(Options[i], Font, b, new RectangleF(r.X + i * w, r.Y, w, r.Height), Gfx.Center);
+                    g.DrawString(Options[i], Font, b, RectangleF.Inflate(Cell(i, w), -5 * scale, 0), labelFormat);
             PaintFocus(g, pill, radius, P.OnAccent);
         }
+        static readonly StringFormat labelFormat = new StringFormat(Gfx.Center) { Trimming = StringTrimming.EllipsisCharacter };
+        RectangleF Cell(int index, float width) { return new RectangleF(0.5f + index % columns * width, index / columns * RowHeight, width, RowHeight); }
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Left)
-                SelectedIndex = Math.Max(0, Math.Min(Options.Length - 1, e.X * Options.Length / Math.Max(1, Width)));
+            if (e.Button != MouseButtons.Left) return;
+            int index = (e.Y / RowHeight) * columns + Math.Min(columns - 1, e.X * columns / Math.Max(1, Width));
+            if (index >= 0 && index < Options.Length) SelectedIndex = index;
         }
         protected override bool IsInputKey(Keys keyData)
         {
-            return keyData == Keys.Left || keyData == Keys.Right || base.IsInputKey(keyData);
+            return keyData == Keys.Left || keyData == Keys.Right || (Height > RowHeight && (keyData == Keys.Up || keyData == Keys.Down)) || base.IsInputKey(keyData);
         }
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right)
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right || (Height > RowHeight && (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)))
             {
-                SelectedIndex = Math.Max(0, Math.Min(Options.Length - 1, sel + (e.KeyCode == Keys.Left ? -1 : 1)));
+                int delta = e.KeyCode == Keys.Left ? -1 : e.KeyCode == Keys.Right ? 1 : e.KeyCode == Keys.Up ? -columns : columns;
+                SelectedIndex = Math.Max(0, Math.Min(Options.Length - 1, sel + delta));
                 e.Handled = true;
                 return;
             }
             base.OnKeyDown(e);
+        }
+    }
+
+    internal sealed class ValueSlider : ActionControl
+    {
+        readonly Palette palette;
+        readonly float scale;
+        readonly int maximum, minimum;
+        readonly string unit;
+        int value;
+        public event EventHandler ValueChanged;
+
+        public ValueSlider(Palette palette, float scale, int maximum, int value, string unit, int minimum = 0) : base(AccessibleRole.Slider)
+        {
+            this.palette = palette; this.scale = scale; this.maximum = maximum; this.unit = unit; this.minimum = minimum;
+            Value = value;
+            Size = new Size((int)(180 * scale), (int)(Design.ButtonHeight * scale));
+            Cursor = Cursors.Hand;
+        }
+
+        public int Value
+        {
+            get { return value; }
+            set
+            {
+                int next = Math.Max(minimum, Math.Min(maximum, value));
+                if (next == this.value) return;
+                this.value = next;
+                Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
+                if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+            }
+        }
+
+        float TrackStart { get { return 9 * scale; } }
+        float TrackWidth { get { return Math.Max(1, Width - 54 * scale); } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = Prep(e);
+            float center = Height / 2f;
+            float trackHeight = 4 * scale;
+            float filled = TrackWidth * (Value - minimum) / (maximum - minimum);
+            float thumb = 12 * scale;
+            var track = new RectangleF(TrackStart, center - trackHeight / 2, TrackWidth, trackHeight);
+            Gfx.FillRound(g, palette.Off, track, trackHeight / 2);
+            if (filled > 0) Gfx.FillRound(g, palette.Accent, new RectangleF(track.X, track.Y, filled, track.Height), trackHeight / 2);
+            using (var brush = new SolidBrush(palette.Accent)) g.FillEllipse(brush, track.X + filled - thumb / 2, center - thumb / 2, thumb, thumb);
+            using (var brush = new SolidBrush(palette.Sub))
+                g.DrawString(Value + unit, Font, brush, new RectangleF(track.Right + 8 * scale, 0, Width - track.Right - 8 * scale, Height), Gfx.Right);
+            PaintFocus(g, new RectangleF(0, 0, Width, Height), Design.ControlRadius * scale, palette.Text);
+        }
+
+        void SetFromPointer(int x) { Value = minimum + (int)Math.Round((x - TrackStart) / TrackWidth * (maximum - minimum)); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left) { Capture = true; SetFromPointer(e.X); }
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (Capture && e.Button == MouseButtons.Left) SetFromPointer(e.X);
+        }
+        protected override bool IsInputKey(Keys keyData)
+        {
+            return keyData == Keys.Left || keyData == Keys.Right || keyData == Keys.Home || keyData == Keys.End || base.IsInputKey(keyData);
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            switch (e.KeyCode)
+            {
+                case Keys.Left: Value--; break;
+                case Keys.Right: Value++; break;
+                case Keys.Home: Value = minimum; break;
+                case Keys.End: Value = maximum; break;
+                default: base.OnKeyDown(e); return;
+            }
+            e.Handled = e.SuppressKeyPress = true;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new SliderAccessibility(this); }
+        sealed class SliderAccessibility : ControlAccessibleObject
+        {
+            readonly ValueSlider slider;
+            public SliderAccessibility(ValueSlider owner) : base(owner) { slider = owner; }
+            public override string Value
+            {
+                get { return slider.Value + slider.unit; }
+                set
+                {
+                    string text = value ?? "";
+                    if (text.EndsWith(slider.unit, StringComparison.Ordinal)) text = text.Substring(0, text.Length - slider.unit.Length);
+                    int next;
+                    if (slider.Enabled && int.TryParse(text, out next)) slider.Value = next;
+                }
+            }
+        }
+    }
+
+    internal sealed class FocusMenu : ContextMenuStrip
+    {
+        readonly Timer focusCheck = new Timer { Interval = 25 };
+        IntPtr openingWindow;
+        int buttons;
+
+        public FocusMenu() { focusCheck.Tick += delegate { CheckFocus(Native.GetForegroundWindow(), MouseButtonState(), Cursor.Position); }; }
+
+        static int MouseButtonState()
+        {
+            return (Native.GetAsyncKeyState(1) < 0 ? 1 : 0) | (Native.GetAsyncKeyState(2) < 0 ? 2 : 0) | (Native.GetAsyncKeyState(4) < 0 ? 4 : 0);
+        }
+
+        protected override void OnOpening(CancelEventArgs e)
+        {
+            if (Native.IsWindows) { openingWindow = Native.GetForegroundWindow(); buttons = MouseButtonState(); }
+            base.OnOpening(e);
+        }
+
+        protected override void OnOpened(EventArgs e)
+        {
+            base.OnOpened(e);
+            if (Native.IsWindows) focusCheck.Start();
+        }
+
+        protected override void OnClosed(ToolStripDropDownClosedEventArgs e)
+        {
+            focusCheck.Stop();
+            base.OnClosed(e);
+        }
+
+        internal void CheckFocus(IntPtr foreground, int currentButtons, Point cursor)
+        {
+            if (!Visible) return;
+            if (foreground != openingWindow && !Inside(this, foreground, null))
+                Close(ToolStripDropDownCloseReason.AppFocusChange);
+            else if ((currentButtons & ~buttons) != 0 && !Inside(this, IntPtr.Zero, cursor))
+                Close(ToolStripDropDownCloseReason.AppClicked);
+            buttons = currentButtons;
+        }
+
+        static bool Inside(ToolStripDropDown menu, IntPtr window, Point? cursor)
+        {
+            if (!menu.Visible) return false;
+            if (cursor.HasValue ? menu.Bounds.Contains(cursor.Value) : menu.Handle == window) return true;
+            foreach (ToolStripItem item in menu.Items)
+            {
+                var child = item as ToolStripDropDownItem;
+                if (child != null && child.HasDropDownItems && Inside(child.DropDown, window, cursor)) return true;
+            }
+            return false;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_CANCELMODE = 0x001F, WM_ACTIVATEAPP = 0x001C;
+            bool losingFocus = m.Msg == WM_CANCELMODE || (m.Msg == WM_ACTIVATEAPP && m.WParam == IntPtr.Zero);
+            base.WndProc(ref m);
+            if (losingFocus && Visible) Close(ToolStripDropDownCloseReason.AppFocusChange);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) focusCheck.Dispose();
         }
     }
 

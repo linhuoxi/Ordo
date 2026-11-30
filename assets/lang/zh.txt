@@ -563,6 +563,65 @@ No more events today	今天没有更多活动
 Small, Medium and Large	小、中、大
 Right-click a widget or a fence and pick a size, like widgets on an iPhone.	右键点击小组件或围栏并选择大小，就像 iPhone 小组件一样。
 Rename fence	重命名盒子
+Create fence	创建盒子
+Create mapped fence	创建映射盒子
+Show recent fence	开启最近盒子
+Create text fence	创建文本盒子
+Dissolve fence	解散盒子
+Organize fence	整理盒子
+Lock fence	锁定
+Settings center	设置中心
+Recent files	最近文件
+No recent files	暂无最近文件
+Text fence	文本盒子
+Double-click to edit text	双击编辑文本
+Dissolve "{0}"? Files stay in their original locations.	解散「{0}」？文件仍保留在原位置。
+Dissolve "{0}" and remove its text?	解散「{0}」并移除其中的文本？
+Choose a folder to show as a fence	选择要映射到桌面的文件夹
+Fence	盒子
+Fence appearance	盒子外观
+All fences	所有盒子
+Defaults	默认值
+Restore defaults	恢复默认
+Box theme	盒子主题
+Icon theme	图标主题
+Fence surface	盒子背景
+Whole fence transparency	整盒透明度
+Background transparency	背景透明度
+Opaque on hover	悬停时整盒完全可见
+Background color	背景颜色
+Background image	背景图片
+Choose image…	选择图片…
+Image files	图片文件
+Fence shadow	盒子阴影
+Corner radius	圆角半径
+Show fence border	显示盒子边框
+Title and tabs	标题和标签
+Top edge	上边
+Bottom edge	下边
+Title position	标题位置
+Tab position	标签位置
+Show fence title	显示盒子标题
+Use title style for tabs	标签沿用标题字体样式
+Title text	标题字体
+Tab text	标签字体
+Icon text	图标字体
+Icon layout	图标布局
+Font	字体
+Choose font…	选择字体…
+Font size	字号
+Text color	文字颜色
+Text shadow	文字阴影
+Horizontal icon spacing	图标横向间距
+Vertical icon spacing	图标纵向间距
+Show icons only	仅显示图标
+Shortcut arrow	快捷方式小箭头
+Administrator shield	盾牌图标
+On	开启
+Name	按名称
+Type	按类型
+Date modified (newest first)	最近修改优先
+Size (biggest first)	大文件优先
 Go to this fence	归入盒子
 Choose a folder to show as a fence	选择要映射的文件夹
 {0} items	{0} 项

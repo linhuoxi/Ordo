@@ -22,9 +22,7 @@ namespace GlassDesk
         /// <summary>The blurred wallpaper for one monitor, sized to that monitor. strength: 1 = light, 2 = frosted.</summary>
         public static Bitmap For(Rectangle screen, int strength)
         {
-            string src = SourceKey();
-            if (src != sourceKey) Clear();
-            sourceKey = src;
+            if (sourceKey == null) sourceKey = SourceKey();
             string key = screen.ToString() + "|" + strength;
             Bitmap b;
             if (cache.TryGetValue(key, out b)) return b;
@@ -68,14 +66,17 @@ namespace GlassDesk
             return Color.FromArgb(255, (int)((r + m) * 255), (int)((g + m) * 255), (int)((bl + m) * 255));
         }
 
-        public static void Clear()
+        /// <summary>Drop the cached wallpaper only after a real desktop appearance change.</summary>
+        public static bool RefreshIfChanged()
         {
+            if (sourceKey == null) return false;
+            string current = SourceKey();
+            if (current == sourceKey) return false;
             foreach (var b in cache.Values) if (b != null) b.Dispose();
             cache.Clear();
+            sourceKey = current;
+            return true;
         }
-
-        /// <summary>True when the wallpaper changed since we last blurred it.</summary>
-        public static bool Changed() { return SourceKey() != sourceKey; }
 
         static string WallpaperFile()
         {
@@ -102,7 +103,8 @@ namespace GlassDesk
         static string SourceKey()
         {
             string f = WallpaperFile();
-            try { return f == null ? "color" : f + "|" + File.GetLastWriteTimeUtc(f).Ticks + "|" + Style(); } catch { return "color"; }
+            string color = DesktopColor().ToArgb().ToString();
+            try { return f == null ? color : f + "|" + File.GetLastWriteTimeUtc(f).Ticks + "|" + Style() + "|" + color; } catch { return color; }
         }
 
         static string Style()

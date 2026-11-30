@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Windows.Forms;
 
@@ -84,7 +85,7 @@ namespace GlassDesk
                 AutoSize = true, MaximumSize = new Size((int)(128 * k), 0), Location = new Point((int)(62 * k), (int)(27 * k)), BackColor = Color.Transparent };
             side.Controls.Add(name);
             int y = (int)(82 * k);
-            foreach (int i in new[] { 3, 2, 0 })
+            foreach (int i in new[] { 3, 1, 2, 0 })
             {
                 var n = new NavItem(P, k, Pages[i][0], Lang.L(Pages[i][1]), fGlyph) { Location = new Point((int)(16 * k), y), Font = fBody, BackColor = Color.Transparent };
                 int idx = i;
@@ -103,7 +104,7 @@ namespace GlassDesk
         public void ShowPage(int i)
         {
             if (content == null) return;
-            if (i != 0 && i != 2 && i != 3) i = 3;
+            if (i != 0 && i != 1 && i != 2 && i != 3) i = 3;
             int w = content.ClientSize.Width;
             if (i == page && w == lastWidth && content.Controls.Count > 0 && !forceRebuild) return;
             forceRebuild = false;
@@ -119,6 +120,7 @@ namespace GlassDesk
             switch (i)
             {
                 case 0: PageGeneral(); break;
+                case 1: PageAppearance(); break;
                 case 2: PageWidgets(); break;
                 case 3: PageOrganizer(); break;
             }
@@ -210,6 +212,23 @@ namespace GlassDesk
             return b;
         }
 
+        Segmented ChoiceRow(string title, string[] labels, int index)
+        {
+            int pad = (int)(18 * k), width = card.Width - pad * 2;
+            var choices = new Segmented(P, k, labels, index)
+            {
+                Font = fSmall, AccessibleName = Lang.L(title), Location = new Point(pad, rowY + (int)(12 * k)),
+                BackColor = Color.Transparent
+            };
+            int maxColumns = Math.Max(1, width / Math.Max(1, (int)(104 * k)));
+            int rows = (labels.Length + maxColumns - 1) / maxColumns;
+            choices.Arrange(width, (labels.Length + rows - 1) / rows);
+            card.Controls.Add(choices);
+            rowY += choices.Height + (int)(24 * k);
+            card.Dividers.Add(rowY);
+            return choices;
+        }
+
         // ------------------------------------------------------------ pages
         void SetLanguage(string code)
         {
@@ -226,25 +245,24 @@ namespace GlassDesk
             string[] themes = { "Auto", "Light", "Dark" };
             int currentTheme = Math.Max(0, Array.IndexOf(themes, S.Theme));
             var theme = new Segmented(P, k, Array.ConvertAll(themes, Lang.L), currentTheme) { Font = fSmall, AccessibleName = Lang.L("Appearance") };
+            theme.Arrange((int)(216 * k), 3);
             theme.SelectionChanged += delegate
             {
                 S.Theme = themes[theme.SelectedIndex];
                 S.Save();
                 app.ApplySettings();
             };
-            Row(Lang.L("Appearance"), Lang.L("Light, dark, or follow the Windows setting."), theme);
+            Row(Lang.L("Appearance"), "", theme);
             Section(Lang.L("Language"));
-            string cur = Lang.L("Auto");
-            foreach (var l in Lang.Languages) if (l[0] == S.Language) cur = l[1];
-            FlatBtn langBtn = null;
-            langBtn = Button(cur + "  ▾", false, delegate
+            var codes = new List<string> { "auto" };
+            var names = new List<string> { Lang.L("Auto") };
+            foreach (var language in Lang.Languages) { codes.Add(language[0]); names.Add(language[1]); }
+            var languages = ChoiceRow("Language", names.ToArray(), Math.Max(0, codes.IndexOf(S.Language)));
+            languages.SelectionChanged += delegate
             {
-                var m = app.NewMenu();
-                m.Items.Add(Lang.L("Auto"), null, delegate { SetLanguage("auto"); });
-                foreach (var l in Lang.Languages) { string code = l[0]; m.Items.Add(l[1], null, delegate { SetLanguage(code); }); }
-                m.Show(langBtn, new Point(0, langBtn.Height));
-            });
-            Row(Lang.L("Language"), Lang.L("The language of menus, Settings and widgets"), langBtn);
+                string code = codes[languages.SelectedIndex];
+                BeginInvoke(new Action(delegate { SetLanguage(code); }));
+            };
             Section(Lang.L("Startup"));
             var menuToggle = new ToggleSwitch(P, k);
             try { menuToggle.SetSilently(DesktopMenu.Enabled); }
@@ -307,7 +325,7 @@ namespace GlassDesk
                 {
                     string nn = InputBox.Ask("Rename fence", name, app.Theme);
                     if (nn == null || nn.Trim().Length == 0) return;
-                    S.Titles[fid] = nn.Trim(); S.Save(); app.Rebuild(); Refresh(0);
+                    app.RenameFence(fid, nn.Trim());
                 });
                 var del = Button(Lang.L("Delete this fence"), false, delegate { app.DeleteCustomFence(fid); });
                 rn.Margin = new Padding(0, 0, (int)(8 * k), 0); del.Margin = Padding.Empty;
@@ -346,23 +364,167 @@ namespace GlassDesk
                 string path = f;
                 Row(System.IO.Path.GetFileName(path.TrimEnd('\\')) , path, Button(Lang.L("Remove"), false, delegate
                 {
-                        S.FolderFences.Remove(path);
-                        S.LockedPanels.Remove("fold." + Organizer.Hash(path));
-                        S.Save(); app.Rebuild(); Refresh(0);
+                    app.RemoveFence("fold." + Organizer.Hash(path), path, FenceKind.Folder);
                 }));
             }
             Row(Lang.L("Add a folder"), "Show any folder (Downloads, a project…) as its own fence", Button(Lang.L("Add folder…"), true, delegate
             {
-                using (var fb = new FolderBrowserDialog { Description = "Choose a folder to show as a fence" })
-                    if (fb.ShowDialog(this) == DialogResult.OK && !S.FolderFences.Contains(fb.SelectedPath))
-                    {
-                        S.FolderFences.Add(fb.SelectedPath); S.Save(); app.Rebuild(); Refresh(0);
-                    }
+                app.ChooseMappedFence(this);
             }));
 
             Section(Lang.L("Layout"));
             Row(Lang.L("Rescan desktop"), "Ordo watches for changes, but you can refresh now", Button(Lang.L("Rescan"), false, delegate { app.Rebuild(); }));
             Row(Lang.L("Reset fence layout"), "Put all fences back in a tidy column", Button(Lang.L("Reset"), false, delegate { app.ResetLayout(true); }));
+        }
+
+        int appearanceTab;
+        FenceStyle Style { get { return S.FenceStyle; } }
+        void PageAppearance()
+        {
+            Heading("Fence appearance");
+            Section("All fences");
+            var tabs = ChoiceRow("Fence appearance", new[] { Lang.L("Box theme"), Lang.L("Icon theme") }, appearanceTab);
+            tabs.Name = "FenceAppearanceTabs";
+            tabs.SelectionChanged += delegate { appearanceTab = tabs.SelectedIndex; RefreshPage(); };
+            var reset = Button(Lang.L("Restore defaults"), false, delegate
+            {
+                Style.Reset(appearanceTab == 1);
+                if (appearanceTab == 0)
+                {
+                    S.FenceTransparency = S.WholeFenceTransparency = 0;
+                    S.OpaqueFenceOnHover = false;
+                    S.ShowFenceShadow = true;
+                }
+                app.UpdateFenceAppearance(); RefreshPage();
+            });
+            reset.Name = "RestoreFenceDefaults";
+            Row("Defaults", "", reset);
+            if (appearanceTab == 0) BoxTheme(); else IconTheme();
+        }
+
+        void BoxTheme()
+        {
+            Section("Fence surface");
+            SliderRow("Whole fence transparency", "WholeFenceTransparency", 0, Settings.MaxFenceTransparency, S.WholeFenceTransparency, "%",
+                value => S.WholeFenceTransparency = value);
+            SwitchRow("Opaque on hover", "", S.OpaqueFenceOnHover, value => S.OpaqueFenceOnHover = value);
+            SliderRow("Background transparency", "FenceTransparency", 0, Settings.MaxFenceTransparency, S.FenceTransparency, "%",
+                value => S.FenceTransparency = value);
+            ColorRow("Background color", FenceOption.BackgroundColor, P.Card);
+            string background = Style.Read(FenceOption.BackgroundImage);
+            var imageButtons = new FlowLayoutPanel { WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
+            var choose = Button(Lang.L("Choose image…"), false, delegate
+            {
+                using (var dialog = new OpenFileDialog { Filter = Lang.L("Image files") + "|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|" + Lang.L("All files") + "|*.*" })
+                    if (dialog.ShowDialog(this) == DialogResult.OK) { Style.Set(FenceOption.BackgroundImage, dialog.FileName); app.UpdateFenceAppearance(); RefreshPage(); }
+            });
+            choose.Margin = new Padding(0, 0, (int)(8 * k), 0);
+            imageButtons.Controls.Add(choose);
+            imageButtons.Size = new Size(choose.Width, choose.Height);
+            if (!string.IsNullOrEmpty(background))
+            {
+                var clear = Button(Lang.L("Remove"), false, delegate { Style.Set(FenceOption.BackgroundImage, ""); app.UpdateFenceAppearance(); RefreshPage(); });
+                clear.Margin = Padding.Empty;
+                imageButtons.Controls.Add(clear);
+                imageButtons.Width += choose.Margin.Right + clear.Width;
+            }
+            Row("Background image", background, imageButtons);
+            StyleSlider("Corner radius", "FenceRadius", FenceOption.CornerRadius, Design.PanelRadius, 0, Settings.MaxFenceRadius, "");
+            SwitchRow("Fence shadow", "FenceShadow", S.ShowFenceShadow, value => S.ShowFenceShadow = value);
+            StyleSwitch("Show fence border", FenceOption.Border, true);
+
+            Section("Title and tabs");
+            PositionRow("Title position", FenceOption.TitlePosition);
+            PositionRow("Tab position", FenceOption.TabPosition);
+            StyleSwitch("Show fence title", FenceOption.Title, true);
+            SwitchRow("Use title style for tabs", "", Style.Enabled(FenceOption.MatchTabText), value =>
+            {
+                Style.Set(FenceOption.MatchTabText, value ? "1" : "0");
+                RefreshPage();
+            });
+            Typography("Title text", FenceOption.TitleFont, FenceOption.TitleSize, FenceOption.TitleColor, FenceOption.TitleShadow, 14, false);
+            if (!Style.Enabled(FenceOption.MatchTabText))
+                Typography("Tab text", FenceOption.TabFont, FenceOption.TabSize, FenceOption.TabColor, FenceOption.TabShadow, 13, false);
+        }
+
+        void IconTheme()
+        {
+            Typography("Icon text", FenceOption.IconFont, FenceOption.IconSize, FenceOption.IconColor, FenceOption.IconShadow, 12, P.Dark);
+            Section("Icon layout");
+            StyleSlider("Horizontal icon spacing", "", FenceOption.HorizontalGap, 18, 4, 80, "");
+            StyleSlider("Vertical icon spacing", "", FenceOption.VerticalGap, 8, 4, 80, "");
+            StyleSwitch("Show icons only", FenceOption.IconsOnly, false);
+            StyleSwitch("Shortcut arrow", FenceOption.ShortcutArrow, false);
+            StyleSwitch("Administrator shield", FenceOption.Shield, true);
+        }
+
+        void Typography(string title, FenceOption fontKey, FenceOption sizeKey, FenceOption colorKey, FenceOption shadowKey, int defaultSize, bool defaultShadow)
+        {
+            Section(title);
+            string family = Style.Read(fontKey, app.Theme.FontName);
+            int size = Style.Number(sizeKey, defaultSize, 8, 28);
+            Row("Font", family, Button(Lang.L("Choose font…"), false, delegate
+            {
+                using (var font = Gfx.SafeFont(family, size, FontStyle.Regular))
+                using (var dialog = new FontDialog { Font = font, FontMustExist = true, ShowEffects = false })
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                    {
+                        Style.Set(fontKey, dialog.Font.Name);
+                        Style.Set(sizeKey, Math.Max(8, Math.Min(28, (int)Math.Round(dialog.Font.SizeInPoints * 96 / 72))).ToString(CultureInfo.InvariantCulture));
+                        app.UpdateFenceAppearance(); RefreshPage();
+                    }
+            }));
+            StyleSlider("Font size", "", sizeKey, defaultSize, 8, 28, "");
+            ColorRow("Text color", colorKey, P.Text);
+            StyleSwitch("Text shadow", shadowKey, defaultShadow);
+        }
+
+        void ColorRow(string title, FenceOption option, Color fallback)
+        {
+            Color color = Style.Ink(option, fallback);
+            Row(title, "", Button("#" + (color.ToArgb() & 0xFFFFFF).ToString("X6"), false, delegate
+            {
+                using (var dialog = new ColorDialog { Color = color, FullOpen = true })
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                    {
+                        Style.Set(option, (dialog.Color.ToArgb() & 0xFFFFFF).ToString("X6"));
+                        app.UpdateFenceAppearance(); RefreshPage();
+                    }
+            }));
+        }
+
+        void PositionRow(string title, FenceOption option)
+        {
+            var choice = new Segmented(P, k, new[] { Lang.L("Top edge"), Lang.L("Bottom edge") }, Style.Read(option) == "bottom" ? 1 : 0)
+            { Font = fSmall, AccessibleName = Lang.L(title) };
+            choice.SelectionChanged += delegate { Style.Set(option, choice.SelectedIndex == 0 ? "top" : "bottom"); app.UpdateFenceAppearance(); };
+            Row(title, "", choice);
+        }
+
+        void StyleSlider(string title, string name, FenceOption option, int fallback, int min, int max, string unit)
+        {
+            SliderRow(title, string.IsNullOrEmpty(name) ? option.ToString() : name, min, max, Style.Number(option, fallback, min, max), unit,
+                value => Style.Set(option, value.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        void SliderRow(string title, string name, int min, int max, int value, string unit, Action<int> apply)
+        {
+            var slider = new ValueSlider(P, k, max, value, unit, min) { Font = fSmall, AccessibleName = Lang.L(title), Name = name };
+            slider.ValueChanged += delegate { apply(slider.Value); app.UpdateFenceAppearance(); };
+            Row(title, "", slider);
+        }
+
+        void StyleSwitch(string title, FenceOption option, bool fallback)
+        {
+            SwitchRow(title, option.ToString(), Style.Enabled(option, fallback), value => Style.Set(option, value ? "1" : "0"));
+        }
+
+        void SwitchRow(string title, string name, bool value, Action<bool> apply)
+        {
+            var choice = new Segmented(P, k, new[] { Lang.L("Off"), Lang.L("On") }, value ? 1 : 0)
+            { Font = fSmall, AccessibleName = Lang.L(title), Name = name };
+            choice.SelectionChanged += delegate { apply(choice.SelectedIndex == 1); app.UpdateFenceAppearance(); };
+            Row(title, "", choice);
         }
 
         /// <summary>A panel that lets the form decide how its background is painted.</summary>

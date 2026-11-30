@@ -46,10 +46,11 @@ namespace GlassDesk
         internal GitHubWidget GitHubW { get { return github; } } internal FocusWidget FocusW { get { return focus; } }
         public WallpaperChanger Wallpaper;
         readonly Dictionary<string, FenceWindow> fences = new Dictionary<string, FenceWindow>();
+        FenceImages fenceImages;
         NotifyIcon tray;
         HotkeyWindow hotkey;
         Control invoker;
-        Timer clockTimer, statsTimer, trimTimer, rescanTimer;
+        Timer clockTimer, statsTimer, trimTimer, rescanTimer, settingsSaveTimer, fenceAppearanceTimer;
         readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
         string watchKey = "";
         SettingsForm settingsForm;
@@ -170,8 +171,8 @@ namespace GlassDesk
         /// <summary>The wallpaper changed: make a new blurred copy and repaint every panel.</summary>
         public void RefreshBackdrop()
         {
-            Backdrop.Clear();
-            foreach (var w in Windows) if (w.Visible) w.Redraw();
+            if (!Backdrop.RefreshIfChanged()) return;
+            foreach (var w in Windows) w.Redraw();
         }
 
         public List<KeyValuePair<string, string>> FenceChoices()
@@ -260,6 +261,7 @@ namespace GlassDesk
         }
 
         public const string UnsortedId = "cust.unsorted";
+        const string RecentFenceId = "recent";
 
         OrganizeForm organizeWindow;
         public void ShowOrganize()
@@ -278,6 +280,17 @@ namespace GlassDesk
                 foreach (string dir in Organizer.DesktopFolders()) items.AddRange(Organizer.List(dir));
                 items.Add(DesktopItem.RecycleBin());
             }
+            return items;
+        }
+
+        static string RecentFolder { get { return Environment.GetFolderPath(Environment.SpecialFolder.Recent); } }
+
+        List<DesktopItem> ReadRecent()
+        {
+            var items = preview ? ReadDesktop() : Organizer.List(RecentFolder);
+            items.RemoveAll(item => item.Ext != ".lnk" && item.Ext != ".url");
+            items.Sort((a, b) => b.Modified.CompareTo(a.Modified));
+            if (items.Count > 24) items.RemoveRange(24, items.Count - 24);
             return items;
         }
 
@@ -384,8 +397,7 @@ namespace GlassDesk
             if (!grouped)
             {
                 iconsHiddenByUs = false;
-                cleanHidIcons = false;
-                cleanRequest = false;
+                cleanMode = false;
             }
             Rebuild();
             if (!preview)
@@ -514,11 +526,20 @@ namespace GlassDesk
                 update(GetFence(id, folder, string.IsNullOrEmpty(name) ? folder : name, FenceKind.Folder),
                     preview ? new List<DesktopItem>() : Organizer.List(folder));
             }
+            if (Settings.ShowRecentFence)
+            {
+                keep.Add(RecentFenceId);
+                update(GetFence(RecentFenceId, RecentFenceId, "Recent files", FenceKind.Recent), ReadRecent());
+            }
+            foreach (string id in Settings.TextFences.Keys)
+            {
+                keep.Add(id);
+                GetFence(id, id, "Text fence", FenceKind.Text);
+            }
             foreach (var id in new List<string>(fences.Keys))
                 if (!keep.Contains(id))
                 {
                     var f = fences[id]; fences.Remove(id); Windows.Remove(f);
-                    foreach (var it in f.Items) it.Dispose();
                     f.Close(); f.Dispose();
                 }
             groupHidden.Clear();   // every panel gets its own wanted state again right below
@@ -554,6 +575,13 @@ namespace GlassDesk
             return list;
         }
 
+        public List<FenceWindow> AllFences()
+        {
+            var list = new List<FenceWindow>(fences.Values);
+            list.Sort((a, b) => string.Compare(Lang.L(a.Caption), Lang.L(b.Caption), StringComparison.CurrentCultureIgnoreCase));
+            return list;
+        }
+
         public void Pin(string path, string fenceId)
         {
             // An explicit drop overrides a matching rule, even for a default category.
@@ -565,7 +593,7 @@ namespace GlassDesk
         /// <summary>Moves an item into a fence (from the right-click menu).</summary>
         public void MoveToFence(string path, FenceWindow target)
         {
-            if (target.IsFolder) return;
+            if (!target.HoldsDesktopItems) return;
             if (path == DesktopItem.RecycleBinPath || Organizer.IsOnDesktop(path))
             {
                 Pin(path, target.Id); Settings.Save(); Rebuild();
@@ -587,14 +615,21 @@ namespace GlassDesk
             if (name == null) return null;
             name = name.Trim();
             if (name.Length == 0) name = "My fence";
-            try { return CreateCustomFence(name, new string[0]); }
+            try { return AddCustomFence(name, new string[0], true); }
             catch (IOException ex) { MessageBox.Show(ex.Message, ProductName); return null; }
             catch (UnauthorizedAccessException ex) { MessageBox.Show(ex.Message, ProductName); return null; }
         }
 
         internal FenceWindow CreateCustomFence(string name, string[] masks)
         {
+            return AddCustomFence(name, masks, false);
+        }
+
+        FenceWindow AddCustomFence(string name, string[] masks, bool show)
+        {
             string id = "cust." + Guid.NewGuid().ToString("N").Substring(0, 8);
+            bool oldShow = Settings.ShowFences, oldSetup = Settings.OrganizerSetupDone;
+            if (show) { Settings.ShowFences = true; Settings.OrganizerSetupDone = true; }
             Settings.CustomFences.Add(id);
             Settings.Titles[id] = name;
             foreach (string mask in masks) Settings.Rules.Add(new[] { mask, id });
@@ -603,10 +638,10 @@ namespace GlassDesk
             {
                 Settings.Rules.RemoveAll(rule => rule[1] == id);
                 Settings.CustomFences.Remove(id); Settings.Titles.Remove(id);
+                Settings.ShowFences = oldShow; Settings.OrganizerSetupDone = oldSetup;
                 throw;
             }
-            Rebuild();
-            if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.RefreshPage();
+            RefreshFences();
             FenceWindow f;
             return fences.TryGetValue(id, out f) ? f : null;
         }
@@ -615,14 +650,89 @@ namespace GlassDesk
         {
             string name;
             Settings.Titles.TryGetValue(id, out name);
-            if (MessageBox.Show("Delete the fence \"" + (name ?? "fence") + "\"?\n\nIts items go back to their normal fences. No files are deleted.", ProductName,
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            Settings.CustomFences.Remove(id);
+            if (ConfirmDissolve(name ?? Lang.L("New fence"), FenceKind.Custom)) RemoveFence(id, id, FenceKind.Custom);
+        }
+
+        public void ChooseMappedFence(IWin32Window owner)
+        {
+            using (var dialog = new FolderBrowserDialog { Description = Lang.L("Choose a folder to show as a fence") })
+                if (dialog.ShowDialog(owner) == DialogResult.OK) AddMappedFence(dialog.SelectedPath);
+        }
+
+        internal void AddMappedFence(string path)
+        {
+            if (Settings.FolderFences.Exists(folder => Organizer.SamePath(folder, path))) return;
+            Settings.FolderFences.Add(path);
+            SaveAndRefreshFences();
+        }
+
+        public FenceWindow CreateTextFence()
+        {
+            string id = "note." + Guid.NewGuid().ToString("N").Substring(0, 8);
+            Settings.TextFences.Add(id, "");
+            SaveAndRefreshFences();
+            return fences[id];
+        }
+
+        public void SetRecentFence(bool enabled)
+        {
+            if (enabled == Settings.ShowRecentFence) return;
+            Settings.ShowRecentFence = enabled;
+            SaveAndRefreshFences();
+        }
+
+        public void RenameFence(string id, string name)
+        {
+            Settings.Titles[id] = name;
+            SaveAndRefreshFences();
+        }
+
+        public void ConfirmDissolve(FenceWindow fence)
+        {
+            if (fence.Id != UnsortedId && ConfirmDissolve(Lang.L(fence.Caption), fence.Kind))
+                RemoveFence(fence.Id, fence.Key, fence.Kind);
+        }
+
+        static bool ConfirmDissolve(string title, FenceKind kind)
+        {
+            string message = kind == FenceKind.Text ? "Dissolve \"{0}\" and remove its text?" : "Dissolve \"{0}\"? Files stay in their original locations.";
+            return MessageBox.Show(string.Format(Lang.L(message), title), Lang.L("Dissolve fence"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        internal void RemoveFence(string id, string key, FenceKind kind)
+        {
+            if (id == UnsortedId) return;
+            switch (kind)
+            {
+                case FenceKind.Custom:
+                    Settings.CustomFences.Remove(id);
+                    Settings.Rules.RemoveAll(rule => rule[1] == id);
+                    foreach (var kv in new List<KeyValuePair<string, string>>(Settings.Pins)) if (kv.Value == id) Settings.Pins.Remove(kv.Key);
+                    break;
+                case FenceKind.Category: Settings.Categories[key] = false; break;
+                case FenceKind.Folder: Settings.FolderFences.Remove(key); break;
+                case FenceKind.Recent: Settings.ShowRecentFence = false; break;
+                case FenceKind.Text: Settings.TextFences.Remove(id); break;
+            }
             Settings.LockedPanels.Remove(id);
-            Settings.Rules.RemoveAll(rule => rule[1] == id);
-            foreach (var kv in new List<KeyValuePair<string, string>>(Settings.Pins)) if (kv.Value == id) Settings.Pins.Remove(kv.Key);
             Settings.Titles.Remove(id); Settings.Positions.Remove(id); Settings.Collapsed.Remove(id);
+            Settings.AutoHide.Remove(id); Settings.Sort.Remove(id); Settings.FenceColor.Remove(id);
+            Settings.FenceIconZoom.Remove(id);
+            foreach (var layout in Settings.Layouts.Values) layout.Remove(id);
+            var group = GroupOf(id);
+            if (group != null) RemoveFromGroup(group, id);
+            SaveAndRefreshFences();
+        }
+
+        void SaveAndRefreshFences()
+        {
             Settings.Save();
+            RefreshFences();
+        }
+
+        void RefreshFences()
+        {
             Rebuild();
             if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.RefreshPage();
         }
@@ -631,6 +741,8 @@ namespace GlassDesk
         {
             var folders = new List<string>(Organizer.DesktopFolders());
             foreach (string f in Settings.FolderFences) if (Directory.Exists(f)) folders.Add(f);
+            string recent = Settings.ShowRecentFence ? RecentFolder : "";
+            if (Directory.Exists(recent)) folders.Add(recent);
             string key = string.Join("|", folders.ToArray());
             if (key == watchKey) return;
             watchKey = key;
@@ -641,6 +753,7 @@ namespace GlassDesk
                 try
                 {
                     var w = new FileSystemWatcher(f) { IncludeSubdirectories = false, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Attributes, InternalBufferSize = 8192 };
+                    w.NotifyFilter |= NotifyFilters.LastWrite;
                     FileSystemEventHandler h = (s, e) => { try { invoker.BeginInvoke(new Action(RescanSoon)); } catch { } };
                     w.Created += h; w.Deleted += h; w.Changed += h;
                     w.Renamed += (s, e) => { try { invoker.BeginInvoke(new Action(RescanSoon)); } catch { } };
@@ -681,8 +794,8 @@ namespace GlassDesk
             // windows you already placed keep their spot
             foreach (var w in Windows)
             {
-                bool show = w.Wanted && !hiddenByUser;
-                if (!show) { if (w.Visible) toHide.Add(w); continue; }
+                if (!w.Wanted) { if (w.Visible) toHide.Add(w); continue; }
+                if (hiddenByUser && w.Visible) toHide.Add(w);
                 Rectangle saved;
                 if (Settings.Positions.TryGetValue(w.Id, out saved) && (preview || OnSomeScreen(saved)))
                 {
@@ -706,16 +819,14 @@ namespace GlassDesk
             foreach (var kv in placed)
             {
                 var win = kv.Key; var rect = kv.Value;
-                if (changedContent != null && win.Visible && win.PanelBounds == rect && !changedContent.Contains(win)) continue;
+                if (changedContent != null && (win.Visible || hiddenByUser) && win.PanelBounds == rect && !changedContent.Contains(win)) continue;
                 Safe("panel " + win.Id, delegate
                 {
                     // move and draw it first, then show it: no flash of an old picture in an old spot
                     win.SetPanelBounds(rect);
-                    if (!preview && !win.Visible)
+                    if (!preview && !hiddenByUser && !win.Visible)
                     {
-                        win.RedrawBeforeShow();   // a hidden window isn't drawn by SetPanelBounds; without this it would show empty
-                        win.Show();
-                        win.Redraw();
+                        win.ShowPrepared(false);
                     }
                 });
             }
@@ -794,6 +905,17 @@ namespace GlassDesk
             Settings.Save();
         }
 
+        public void SaveSettingsSoon()
+        {
+            if (settingsSaveTimer == null)
+            {
+                settingsSaveTimer = new Timer { Interval = 220 };
+                settingsSaveTimer.Tick += delegate { settingsSaveTimer.Stop(); Settings.Save(); };
+            }
+            settingsSaveTimer.Stop();
+            settingsSaveTimer.Start();
+        }
+
         public void ResetLayout(bool fencesToo)
         {
             foreach (var w in Windows)
@@ -852,17 +974,52 @@ namespace GlassDesk
             SyncDesktopIcons();
         }
 
-        void SyncDesktopIcons()
+        void SyncDesktopIcons(uint timeout = 500)
         {
-            if (Settings.ShowFences && Settings.HideDesktopIcons && !hiddenByUser)
-                iconsHiddenByUs |= Native.SetDesktopIconsVisible(false) == DesktopIconResult.Changed;
-            else if (iconsHiddenByUs && Native.SetDesktopIconsVisible(true) != DesktopIconResult.Unconfirmed)
+            if (cleanMode || Settings.ShowFences && Settings.HideDesktopIcons && !hiddenByUser)
+                iconsHiddenByUs |= Native.SetDesktopIconsVisible(false, timeout) == DesktopIconResult.Changed;
+            else if (iconsHiddenByUs && Native.SetDesktopIconsVisible(true, timeout) != DesktopIconResult.Unconfirmed)
                 iconsHiddenByUs = false;
         }
 
         public void ShowSettings() { ShowSettings(-1); }
+        public void UpdateFenceAppearance()
+        {
+            if (fenceAppearanceTimer == null)
+            {
+                fenceAppearanceTimer = new Timer { Interval = 20 };
+                fenceAppearanceTimer.Tick += delegate
+                {
+                    fenceAppearanceTimer.Stop();
+                    foreach (var fence in fences.Values) fence.RefreshAppearance();
+                };
+            }
+            if (!fenceAppearanceTimer.Enabled) fenceAppearanceTimer.Start();
+            SaveSettingsSoon();
+        }
+
+        public Bitmap FileTileImage(DesktopItem item, FenceWindow fence)
+        {
+            if (invoker == null) return null;
+            if (fenceImages == null) fenceImages = new FenceImages(invoker, RedrawFences);
+            return fenceImages.Get(item, fence);
+        }
+
+        void RedrawFences()
+        {
+            foreach (var fence in fences.Values) fence.Redraw();
+        }
+
+        public Bitmap FenceBackground(string path)
+        {
+            if (invoker == null || fenceImages == null && string.IsNullOrEmpty(path)) return null;
+            if (fenceImages == null) fenceImages = new FenceImages(invoker, RedrawFences);
+            return fenceImages.GetBackground(path);
+        }
+
         public void ShowSettings(int page)
         {
+            if (Peeking) EndPeek();
             if (settingsForm == null || settingsForm.IsDisposed)
             {
                 settingsForm = new SettingsForm(this, page < 0 ? 3 : page);
@@ -894,7 +1051,7 @@ namespace GlassDesk
         {
             ScheduleClock();
             CheckPause();
-            if (!Paused && Backdrop.Changed()) RefreshBackdrop();   // e.g. a slideshow changed the wallpaper
+            if (!Paused) RefreshBackdrop();   // e.g. a slideshow changed the wallpaper
             // keep the Windows desktop icons hidden (Explorer can bring them back when it restarts)
             if (Settings.HideDesktopIcons && !hiddenByUser && (++iconCheck % (Settings.ShowSeconds ? 30 : 1)) == 0)
             {
@@ -967,14 +1124,14 @@ namespace GlassDesk
 
         public void MarkDirty(GlassWindow w) { dirty.Add(w); }
 
-        bool cleanRequest, cleanHidIcons;
+        bool cleanMode, iconSyncPending;
+        internal readonly Native.LayeredSurface PanelSurface = new Native.LayeredSurface();
         DesktopDoubleClick dblClick;
         /// <summary>Double-click on the desktop: hide (or bring back) every panel and the desktop icons.</summary>
         public void ToggleClean()
         {
-            if (fadingOut || Peeking) return;
-            cleanRequest = !hiddenByUser;
-            ToggleVisible();
+            if (Peeking) return;
+            SetPanelsHidden(!hiddenByUser, true);
         }
 
         // ---- peek: panels on top of your apps for a moment (Ctrl + Alt + Space) ----
@@ -1011,38 +1168,35 @@ namespace GlassDesk
             if (s != null) { s.Close(); s.Dispose(); }
         }
 
-        bool fadingOut;
         public void ToggleVisible()
         {
-            if (fadingOut) return;
-            if (!hiddenByUser && !Settings.LowPower)
+            SetPanelsHidden(!hiddenByUser, false);
+        }
+
+        void SetPanelsHidden(bool hidden, bool clean)
+        {
+            hiddenByUser = hidden;
+            cleanMode = hidden && clean;
+            if (hiddenByUser)
             {
-                // fade every panel out together, then hide them
-                var vis = Windows.FindAll(x => x.Visible && x.IsHandleCreated);
-                if (vis.Count > 0)
+                foreach (var w in Windows) if (w.Visible) w.Hide();
+            }
+            else
+            {
+                foreach (var w in Windows)
                 {
-                    fadingOut = true;
-                    int left = vis.Count;
-                    foreach (var w in vis) w.FadeTo(0f, 170, delegate { if (--left == 0) { fadingOut = false; FinishToggle(); } });
-                    return;
+                    if (!w.Wanted || w.Visible) continue;
+                    Safe("panel " + w.Id, delegate
+                    {
+                        w.ApplyStyle();
+                        w.ShowPrepared(false, w is FenceWindow);
+                    });
                 }
             }
-            FinishToggle();
-        }
-        void FinishToggle()
-        {
-            hiddenByUser = !hiddenByUser;
-            PlaceAll();
-            SyncDesktopIcons();
-            // a double-click on the desktop hides the Windows icons too, for a clean wallpaper
-            if (hiddenByUser && cleanRequest)
-                cleanHidIcons |= Native.SetDesktopIconsVisible(false) == DesktopIconResult.Changed;
-            else if (!hiddenByUser && cleanHidIcons &&
-                Native.SetDesktopIconsVisible(!Settings.HideDesktopIcons) != DesktopIconResult.Unconfirmed)
-                cleanHidIcons = false;
-            cleanRequest = false;
-            if (hiddenByUser && Settings.TrimMemory) Native.TrimMemory();
-            BuildTrayMenu();
+            if (preview || iconSyncPending) return;
+            // Present the windows first. Explorer needs at most one visibility change per gesture.
+            iconSyncPending = true;
+            invoker.BeginInvoke(new Action(delegate { iconSyncPending = false; SyncDesktopIcons(100); }));
         }
 
         void OnDisplayChanged(object s, EventArgs e)
@@ -1108,7 +1262,10 @@ namespace GlassDesk
                 foreach (string id in g) { GlassWindow w; if (byId.TryGetValue(id, out w) && w.Wanted) wanted.Add(id); }
                 if (wanted.Count < 2) continue;
                 foreach (string id in wanted) liveGroups[id] = wanted;
-                for (int i = 1; i < wanted.Count; i++) { byId[wanted[i]].Wanted = false; groupHidden.Add(wanted[i]); }
+                string selected;
+                if (!Settings.GroupSelections.TryGetValue(g[0], out selected) || !wanted.Contains(selected)) selected = wanted[0];
+                foreach (string id in wanted)
+                    if (id != selected) { byId[id].Wanted = false; groupHidden.Add(id); }
             }
             foreach (string id in liveGroups.Keys) touched.Add(id);
             if (changedContent != null)
@@ -1203,8 +1360,8 @@ namespace GlassDesk
             {
                 Rectangle spot = t.PanelBounds;
                 JoinGroup(w, t);
-                // the one you dropped shows on top, in the other one's spot
-                var g = GroupOf(w.Id); g.Remove(w.Id); g.Insert(0, w.Id);
+                // the one you dropped takes over the other one's spot
+                var g = GroupOf(w.Id); Settings.GroupSelections[g[0]] = w.Id;
                 Settings.Positions[w.Id] = new Rectangle(spot.Location, w.PanelBounds.Size);
                 Settings.Save(); ApplySettings();
             });
@@ -1245,24 +1402,46 @@ namespace GlassDesk
             if (g == null || !liveGroups.TryGetValue(w.Id, out live)) return;
             string next = live[((live.IndexOf(w.Id) + dir) % live.Count + live.Count) % live.Count];
             if (next == w.Id) return;
-            // the next one takes this one's spot and moves to the front (stacked fences also keep the same size)
-            Rectangle cur = new Rectangle(w.PanelBounds.Location, w.PanelBounds.Size), old;
-            Rectangle stored; if (Settings.Positions.TryGetValue(w.Id, out stored) && w is FenceWindow) cur.Size = stored.Size;
-            if (w is FenceWindow) Settings.Positions[next] = cur;
-            else Settings.Positions[next] = Settings.Positions.TryGetValue(next, out old) ? new Rectangle(cur.Location, old.Size) : new Rectangle(cur.Location, Size.Empty);
-            g.Remove(next); g.Insert(0, next);
-            Settings.Save();
-            // quick: only re-pick who shows in the stack, no full rescan
-            foreach (var win in Windows) if (live.Contains(win.Id)) win.Wanted = true;
-            // start the slide before it is shown, so its very first picture is already the first frame
-            foreach (var win in Windows) if (win.Id == next) { win.PlayEnter(dir); break; }
-            ApplyGroups();
-            PlaceAll();
+            var active = Windows.Find(win => win.Id == next);
+            if (active == null) return;
+            bool fileTabs = w is FenceWindow;
+            Rectangle stored;
+            Size size = Settings.Positions.TryGetValue(fileTabs ? w.Id : next, out stored) ? stored.Size : w.PanelBounds.Size;
+            if (fileTabs)
+            {
+                if (Settings.Collapsed.Contains(w.Id)) Settings.Collapsed.Add(next);
+                else Settings.Collapsed.Remove(next);
+            }
+            Settings.Positions[next] = new Rectangle(w.PanelBounds.Location, size);
+            Settings.GroupSelections[g[0]] = next;
+            w.Wanted = false;
+            active.Wanted = true;
+            groupHidden.Add(w.Id);
+            groupHidden.Remove(next);
+
+            Rectangle bounds = new Rectangle(w.PanelBounds.Location, active.PreferredPanelSize(size));
+            active.SetPanelBounds(preview ? bounds : KeepOnScreen(bounds));
+            if (w.Visible)
+            {
+                active.ShowPrepared(!fileTabs && !Settings.LowPower);
+                w.Hide();
+            }
+            SaveSettingsSoon();
+        }
+
+        void RemoveFromGroup(List<string> group, string id)
+        {
+            string previousKey = group[0], selected;
+            Settings.GroupSelections.TryGetValue(previousKey, out selected);
+            group.Remove(id);
+            Settings.GroupSelections.Remove(previousKey);
+            if (group.Count < 2) Settings.Groups.Remove(group);
+            else if (selected != null && group.Contains(selected)) Settings.GroupSelections[group[0]] = selected;
         }
 
         public void JoinGroup(GlassWindow w, GlassWindow target)
         {
-            var mine = GroupOf(w.Id); if (mine != null) { mine.Remove(w.Id); if (mine.Count < 2) Settings.Groups.Remove(mine); }
+            var mine = GroupOf(w.Id); if (mine != null) RemoveFromGroup(mine, w.Id);
             var g = GroupOf(target.Id);
             if (g == null) { g = new List<string> { target.Id }; Settings.Groups.Add(g); }
             g.Add(w.Id);
@@ -1273,7 +1452,7 @@ namespace GlassDesk
         public void LeaveGroup(GlassWindow w)
         {
             var g = GroupOf(w.Id); if (g == null) return;
-            g.Remove(w.Id); if (g.Count < 2) Settings.Groups.Remove(g);
+            RemoveFromGroup(g, w.Id);
             Settings.Positions.Remove(w.Id);   // find it a free spot of its own
             Settings.Save();
             ApplySettings();
@@ -1294,7 +1473,7 @@ namespace GlassDesk
             var renderer = new MenuRenderer(Palette.From(Theme), DpiScale);
             int gutter = Math.Max(4, (int)(Design.Gap * DpiScale));
             var font = Gfx.SafeFont(Theme.FontName, 13.5f * DpiScale, FontStyle.Regular);
-            var menu = new ContextMenuStrip
+            var menu = new FocusMenu
             {
                 Renderer = renderer, ShowImageMargin = false, ShowCheckMargin = true,
                 Font = font, Padding = new Padding(gutter, gutter / 2, gutter, gutter / 2)
@@ -1418,7 +1597,7 @@ namespace GlassDesk
                 Settings.Save();
                 SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
                 SystemEvents.UserPreferenceChanged -= OnUserPrefChanged;
-                if (iconsHiddenByUs || cleanHidIcons) Native.SetDesktopIconsVisible(true);
+                if (iconsHiddenByUs) Native.SetDesktopIconsVisible(true);
                 if (Peeking) EndPeek();
                 if (hotkey != null) { hotkey.Set(1, false, Keys.G); hotkey.Set(2, false, Keys.F); hotkey.Set(3, false, Keys.Space); hotkey.Destroy(); }
                 if (dblClick != null) dblClick.Dispose();
@@ -1429,6 +1608,18 @@ namespace GlassDesk
             }
             catch { }
             ExitThread();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (settingsSaveTimer != null) settingsSaveTimer.Dispose();
+                if (fenceAppearanceTimer != null) fenceAppearanceTimer.Dispose();
+                if (fenceImages != null) fenceImages.Dispose();
+                PanelSurface.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         // =============================================================== logo / icon
@@ -1515,7 +1706,7 @@ namespace GlassDesk
             Settings.Rules.Add(new[] { "*.pdf", "cust.demo" });
             Settings.Sort["cat.images"] = "date";
             Settings.FenceColor["cust.demo"] = "22BE82";
-            Settings.FenceIcons["cat.folders"] = "large";
+            Settings.FenceIconZoom["cat.folders"] = 1.3f;
             Settings.CountdownTitle = "Summer trip"; Settings.CountdownDate = "2026-11-29";
             Settings.ShowWeather = Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_WEATHER") == "1"; Settings.ShowPhotos = false;
             if (Environment.GetEnvironmentVariable("GLASSDESK_PREVIEW_MAC") == "1") foreach (var wid in AllWidgetIds()) Settings.WidgetStyles[wid] = "mac";

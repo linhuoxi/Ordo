@@ -961,8 +961,14 @@ namespace GlassDesk
         {
             if (closing) return;
             closing = true;
-            Result = box.Text.Replace("\r\n", "\n");
             Close();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            closing = true;
+            Result = box.Text.Replace("\r\n", "\n");
+            base.OnFormClosing(e);
         }
     }
 
